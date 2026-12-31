@@ -90,6 +90,16 @@ class ShellScriptTests(unittest.TestCase):
             self.assertIn(package, content, f"setup_env.sh missing package: {package}")
         self.assertIn("lib/android.jar", content, "setup_env.sh should target lib/android.jar")
 
+    def test_setup_env_sh_checks_device_backend(self):
+        content = read("setup_env.sh")
+        for required in ("check_device_backend", "adb devices", "rish -c", "shizuku-ok"):
+            self.assertIn(required, content, f"setup_env.sh missing: {required}")
+
+    def test_setup_env_sh_enables_shared_storage(self):
+        content = read("setup_env.sh")
+        for required in ("termux-setup-storage", "storage/Download", "SHARED_DIR"):
+            self.assertIn(required, content, f"setup_env.sh missing: {required}")
+
 
 class ManifestTests(unittest.TestCase):
     def setUp(self):

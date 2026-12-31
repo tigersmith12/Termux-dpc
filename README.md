@@ -38,6 +38,8 @@ Check:   npm run check:naming  # version / branch / PR naming
 
 ## Quick start (on Termux, ARM64)
 
+`install.sh` and `dpc-ctl` need a working device backend: a connected **adb** device (USB debugging + authorization) or a running **Shizuku** service. `./setup_env.sh` checks both and tells you what to do if neither is ready.
+
 ```bash
 git clone <this-repo> dev-dpc && cd dev-dpc
 

@@ -7,7 +7,8 @@
 #   <project>/lib/android.jar
 # for `javac` compilation.
 # Also enables Termux shared storage (~/storage) so build.sh can drop the
-# finished APK into a folder visible from Android file managers.
+# finished APK into a folder visible from Android file managers, and verifies
+# the device connection backend (adb or Shizuku) needed by install.sh/dpc-ctl.
 #
 # Usage:
 #   ./setup_env.sh
@@ -246,7 +247,50 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Install dpc-ctl into $PREFIX/bin (Termux)
+# 4. Verify the device connection backend (adb or Shizuku)
+# ---------------------------------------------------------------------------
+# install.sh and dpc-ctl both need a working backend to reach the device.
+# Check both, warn clearly (no hard fail — you may connect later).
+check_device_backend() {
+    local adb_ok=0 rish_ok=0
+
+    if command -v adb >/dev/null 2>&1; then
+        # `adb devices` prints lines like "emulator-5554   device".
+        if adb devices 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+[[:space:]]+device$' >/dev/null; then
+            adb_ok=1
+            log "adb: device connected and authorized."
+        else
+            warn "adb found, but no authorized device is connected."
+            warn "Connect your phone via USB (or start a TCP adb session), run 'adb devices', and accept the authorization prompt on the phone."
+        fi
+    else
+        log "adb not found; adb backend unavailable."
+    fi
+
+    if command -v rish >/dev/null 2>&1; then
+        if rish -c 'echo shizuku-ok' 2>/dev/null | grep 'shizuku-ok' >/dev/null; then
+            rish_ok=1
+            log "Shizuku (rish): active."
+        else
+            warn "rish found, but Shizuku is not running."
+            warn "Start the Shizuku app and its service, then re-run ./setup_env.sh."
+        fi
+    fi
+
+    if [ "$adb_ok" -eq 0 ] && [ "$rish_ok" -eq 0 ]; then
+        warn "No working device backend yet — ./install.sh and dpc-ctl need one of:"
+        warn "  adb:      enable USB debugging, connect the phone, run 'adb devices' and accept the prompt"
+        warn "  Shizuku:  start the Shizuku app + service"
+        warn "Re-run ./setup_env.sh after connecting; it will re-check."
+    else
+        log "device backend ready for install.sh / dpc-ctl."
+    fi
+}
+
+check_device_backend
+
+# ---------------------------------------------------------------------------
+# 5. Install dpc-ctl into $PREFIX/bin (Termux)
 # ---------------------------------------------------------------------------
 if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -f "$PROJECT_DIR/dpc-ctl" ]; then
     log "Installing dpc-ctl to $PREFIX/bin/dpc-ctl"
@@ -261,5 +305,6 @@ log "Setup complete."
 log "Next steps:"
 log "  ./build.sh          # build out/custom-dpc.apk"
 log "  (APK is also copied to: $SHARED_DIR/custom-dpc.apk)"
+log "  ./install.sh        # install the APK (needs adb or Shizuku — checked above)"
 log "  ./dpc-ctl init      # create Work Profile + set profile owner"
 log "  ./dpc-ctl status    # verify"
