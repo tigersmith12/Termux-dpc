@@ -21,7 +21,7 @@ def read(path):
 
 class ShellScriptTests(unittest.TestCase):
     def test_scripts_are_executable(self):
-        for script in ("build.sh", "setup_env.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
             path = os.path.join(REPO_ROOT, script)
             self.assertTrue(os.path.exists(path), f"{script} missing")
             mode = os.stat(path).st_mode
@@ -30,18 +30,30 @@ class ShellScriptTests(unittest.TestCase):
             )
 
     def test_scripts_use_strict_bash_mode(self):
-        for script in ("build.sh", "setup_env.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
             content = read(script)
             self.assertIn("set -euo pipefail", content, f"{script} missing set -euo pipefail")
 
     def test_scripts_pass_bash_syntax_check(self):
-        for script in ("build.sh", "setup_env.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
             result = subprocess.run(
                 ["bash", "-n", os.path.join(REPO_ROOT, script)],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, f"{script}: {result.stderr}")
+
+    def test_install_sh_contract(self):
+        content = read("install.sh")
+        for required in (
+            "pm install --user",
+            "pm install",
+            "resolve_user_id",
+            "adb shell",
+            "rish -c",
+            "out/custom-dpc.apk",
+        ):
+            self.assertIn(required, content, f"install.sh missing: {required}")
 
     def test_build_sh_contains_required_pipeline(self):
         content = read("build.sh")

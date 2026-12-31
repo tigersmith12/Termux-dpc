@@ -18,6 +18,7 @@ The APK is headless: no Activities, no XML layouts. It is controlled through `Br
 | `src/com/dev/customdpc/CommandReceiver.java` | Broadcast command receiver mapping `cmd`/`pkg`/`val` to `DevicePolicyManager` calls. |
 | `setup_env.sh` | Installs the Termux toolchain and obtains `lib/android.jar` (API 34/35). |
 | `build.sh` | Standalone CLI build producing `out/custom-dpc.apk`. |
+| `install.sh` | Installs the built APK onto the device (adb or Shizuku `rish`). |
 | `dpc-ctl` | Termux CLI for provisioning and driving the Work Profile. |
 | `scripts/check-naming.mjs` | Version-line / branch / PR / tag naming validator. |
 | `tests/` | Offline, deterministic tests (versioning + project checks). |
@@ -29,6 +30,7 @@ The APK is headless: no Activities, no XML layouts. It is controlled through `Br
 ```text
 Install: ./setup_env.sh        # Termux toolchain + lib/android.jar + installs dpc-ctl
 Build:   ./build.sh            # -> out/custom-dpc.apk (signed, zipaligned)
+Deploy:  ./install.sh          # install out/custom-dpc.apk onto the device
 Run:     ./dpc-ctl <command>   # init | install | hide | unhide | status | destroy
 Test:    npm run test:all      # Node versioning tests + Python project tests
 Check:   npm run check:naming  # version / branch / PR naming
@@ -41,6 +43,7 @@ git clone <this-repo> dev-dpc && cd dev-dpc
 
 ./setup_env.sh          # pkg install toolchain; fetches lib/android.jar; installs dpc-ctl
 ./build.sh              # builds out/custom-dpc.apk
+./install.sh            # (optional) install the APK onto the device via adb/rish
 
 ./dpc-ctl init          # creates the managed Work Profile, installs the APK, sets profile owner
 ./dpc-ctl status        # shows profile user id, owner, and installed packages
