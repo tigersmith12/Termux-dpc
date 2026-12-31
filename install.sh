@@ -11,21 +11,25 @@
 #
 # The APK is first staged on a device-readable path (/data/local/tmp for adb,
 # shared storage for rish) because Android's `pm install` cannot open files
-# under Termux's private data dir (~/. .. under /data/data/com.termux/...).
+# under Termux's private data dir.
+#
+# The backend is auto-detected when DPC_BACKEND is unset: rish (Shizuku) is
+# preferred because it needs no cable once Shizuku's service is running; adb
+# is the fallback.
 #
 # Usage:
 #   ./install.sh [apk-path]
 #
 # Environment overrides:
 #   DPC_APK      APK path (default: out/custom-dpc.apk; arg takes precedence)
-#   DPC_BACKEND  adb (default) or rish
+#   DPC_BACKEND  adb, rish, or auto (default: auto-detect)
 #   DPC_USER     Explicit user id to install into (overrides Work Profile lookup)
 #   DEV_DPC_HOME Project root (default: directory containing this script)
 set -euo pipefail
 
 PROJECT_DIR="${DEV_DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 DEFAULT_APK="$PROJECT_DIR/out/custom-dpc.apk"
-DPC_BACKEND="${DPC_BACKEND:-adb}"
+DPC_BACKEND="${DPC_BACKEND:-}"
 
 log()  { printf '[install] %s\n' "$*"; }
 die()  { printf '[install] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -43,9 +47,37 @@ rish) before installation because `pm install` cannot read Termux-private paths.
 
 Environment:
   DPC_APK      APK path (default: out/custom-dpc.apk; CLI arg wins).
-  DPC_BACKEND  adb (default) or rish.
+  DPC_BACKEND  Backend: adb, rish, or auto (default: auto-detect — prefers
+               rish when Shizuku is active, else adb).
   DPC_USER     Explicit user id to install into (overrides Work Profile lookup).
 EOF
+}
+
+# Auto-select the device backend when DPC_BACKEND is not set.
+# Prefer rish (Shizuku): once its service is running it connects automatically
+# — no cable, no repeated authorization. Fall back to adb otherwise.
+resolve_backend() {
+    if [[ -n "$DPC_BACKEND" && "$DPC_BACKEND" != "auto" ]]; then
+        case "$DPC_BACKEND" in
+            adb|rish)
+                return 0
+                ;;
+            *)
+                die "unknown DPC_BACKEND '$DPC_BACKEND' (use 'adb', 'rish', or 'auto')"
+                ;;
+        esac
+    fi
+    # NOTE: grep without -q — under pipefail, -q would SIGPIPE rish and
+    # falsely fail the pipeline.
+    if command -v rish >/dev/null 2>&1 && rish -c 'echo shizuku-ok' 2>/dev/null | grep 'shizuku-ok' >/dev/null; then
+        DPC_BACKEND=rish
+        log "auto-selected backend: rish (Shizuku active)"
+    elif command -v adb >/dev/null 2>&1; then
+        DPC_BACKEND=adb
+        log "auto-selected backend: adb"
+    else
+        die "no device backend found. Install android-tools (adb) or Shizuku (rish), or set DPC_BACKEND=adb|rish"
+    fi
 }
 
 # Dispatch a shell command to the selected backend.
@@ -110,6 +142,9 @@ stage_apk() {
                     ;;
             esac
             ;;
+        *)
+            die "backend '$DPC_BACKEND' cannot stage an APK (use 'adb' or 'rish')"
+            ;;
     esac
 }
 
@@ -124,11 +159,7 @@ main() {
     local apk="${1:-${DPC_APK:-$DEFAULT_APK}}"
     [[ -f "$apk" ]] || die "APK not found: $apk (build it first: ./build.sh)"
 
-    if [[ "$DPC_BACKEND" == "adb" ]]; then
-        command -v adb >/dev/null 2>&1 || die "backend 'adb' selected but adb not found; install android-tools or use DPC_BACKEND=rish"
-    else
-        command -v rish >/dev/null 2>&1 || die "backend 'rish' selected but rish not found; install Shizuku or use DPC_BACKEND=adb"
-    fi
+    resolve_backend
 
     local uid stage
     uid="$(resolve_user_id || true)"

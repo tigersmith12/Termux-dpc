@@ -49,6 +49,7 @@ class ShellScriptTests(unittest.TestCase):
             "pm install --user",
             "pm install",
             "resolve_user_id",
+            "resolve_backend",
             "adb shell",
             "rish -c",
             "out/custom-dpc.apk",
@@ -62,6 +63,12 @@ class ShellScriptTests(unittest.TestCase):
         content = read("dpc-ctl")
         for required in ("stage_apk", "adb push", "/data/local/tmp"):
             self.assertIn(required, content, f"dpc-ctl missing: {required}")
+
+    def test_backend_auto_detection(self):
+        for script in ("install.sh", "dpc-ctl"):
+            content = read(script)
+            self.assertIn("resolve_backend", content, f"{script} missing resolve_backend")
+            self.assertIn("shizuku-ok", content, f"{script} missing Shizuku probe")
 
     def test_build_sh_contains_required_pipeline(self):
         content = read("build.sh")

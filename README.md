@@ -70,11 +70,14 @@ git clone <this-repo> dev-dpc && cd dev-dpc
 Backend selection via environment:
 
 ```bash
-DPC_BACKEND=adb   ./dpc-ctl status   # default: android-tools via adb
-DPC_BACKEND=rish  ./dpc-ctl status   # Shizuku rootless shell
+./dpc-ctl status        # backend auto-detects: rish (Shizuku) if active, else adb
+DPC_BACKEND=adb   ./dpc-ctl status   # force android-tools via adb
+DPC_BACKEND=rish  ./dpc-ctl status   # force Shizuku rootless shell
 DPC_USER=10       ./dpc-ctl status   # pin a user id instead of resolving
 DPC_APK=/path/x.apk ./dpc-ctl install # custom APK path
 ```
+
+`install.sh` uses the same `DPC_BACKEND` handling. With Shizuku running, `rish` connects automatically — no cable or repeated authorization. ADB is the fallback when Shizuku is not active.
 
 The receiver also supports `block-uninstall`, `unblock-uninstall`, `netlog-on`, `netlog-off`, and `wipe` broadcasts; `wipe` calls `dpm.wipeData(0)` and is destructive by design.
 
