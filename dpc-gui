@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Termux:GUI dashboard for DevDPC. Launch from Termux with `dpc-gui`."""
+
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+def call(args, timeout=12):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return result.returncode == 0, result.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+
+
+def backend_status():
+    adb = False
+    if shutil.which("adb"):
+        ok, output = call(["adb", "devices"])
+        adb = ok and any(re.search(r"\sdevice$", line) for line in output.splitlines()[1:])
+    rish = False
+    if shutil.which("rish"):
+        ok, output = call(["rish", "-c", "echo shizuku-ok"])
+        rish = ok and "shizuku-ok" in output.splitlines()
+    return adb, rish
+
+
+def device_command(backend, *args):
+    if backend == "rish":
+        return call(["rish", "-c", shlex.join(args)])
+    return call(["adb", "shell", *args])
+
+
+def profile_id(users):
+    for line in users.splitlines():
+        match = re.search(r"UserInfo\{(\d+):DevDPC:", line)
+        if match:
+            return match.group(1)
+        match = re.search(r"User\s+(\d+):\s*DevDPC(?:\s|$)", line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def work_processes(output, user_id):
+    """List process names for the Work Profile's Android UID namespace."""
+    prefix = f"u{user_id}_"
+    names = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if fields and fields[0].startswith(prefix):
+            names.add(fields[-1])
+    return sorted(names)
+
+
+def snapshot(preference="auto"):
+    adb, rish = backend_status()
+    available = {"adb": adb, "rish": rish}
+    backend = (preference if preference != "auto" and available.get(preference)
+               else "rish" if preference == "auto" and rish
+               else "adb" if preference == "auto" and adb else None)
+    state = {"adb": adb, "rish": rish, "backend": backend,
+             "profile": None, "owner": False, "processes": [], "error": ""}
+    if not backend:
+        state["error"] = "No connected backend. Start Shizuku or connect ADB."
+        return state
+    ok, users = device_command(backend, "pm", "list", "users")
+    if not ok:
+        state["error"] = "Could not read device users. Check the connection."
+        return state
+    user_id = profile_id(users)
+    if not user_id:
+        state["error"] = "No DevDPC Work Profile found."
+        return state
+    state["profile"] = user_id
+    ok, owners = device_command(backend, "dpm", "list-owners")
+    state["owner"] = ok and any(
+        f"User {user_id}:" in line and "com.dev.customdpc/.DevAdminReceiver" in line
+        for line in owners.splitlines()
+    )
+    ok, processes = device_command(backend, "ps", "-A")
+    if ok:
+        state["processes"] = work_processes(processes, user_id)
+    return state
+
+
+def format_status(state):
+    return (f"ADB: {'Connected' if state['adb'] else 'Not connected'}\n"
+            f"Shizuku / rish: {'Connected' if state['rish'] else 'Not connected'}\n"
+            f"Using: {state['backend'] or 'none'}\n\n"
+            f"DevDPC Work Profile: {('user ' + state['profile']) if state['profile'] else 'Not found'}\n"
+            f"Profile owner: {'Verified' if state['owner'] else 'Not verified'}"
+            + (f"\n\n{state['error']}" if state['error'] else ""))
+
+
+def main():
+    try:
+        import termuxgui as tg
+    except ImportError:
+        print("Termux:GUI Python bindings are missing. In Termux run: pip install termuxgui", file=sys.stderr)
+        print("Also install/open the Termux:GUI Android plugin (same source as Termux).", file=sys.stderr)
+        return 1
+
+    preference = "auto"
+    with tg.Connection() as connection:
+        activity = tg.Activity(connection)
+        root = tg.LinearLayout(activity)
+        header = tg.LinearLayout(activity, root, False)
+        header.setlinearlayoutparams(0)
+        header.setheight(tg.View.WRAP_CONTENT)
+        title = tg.TextView(activity, "DevDPC", header)
+        title.settextsize(24)
+        menu = tg.Button(activity, "⋮", header)
+        menu.setlinearlayoutparams(0)
+        menu.setwidth(52)
+        menu.setheight(tg.View.WRAP_CONTENT)
+        status = tg.TextView(activity, "Checking device…", root)
+        status.setlinearlayoutparams(0)
+        status.setheight(tg.View.WRAP_CONTENT)
+        section = tg.TextView(activity, "Running Work Profile apps", root)
+        section.setlinearlayoutparams(0)
+        section.setheight(tg.View.WRAP_CONTENT)
+        process_list = tg.TextView(activity, "Loading…", root)
+        process_list.setlinearlayoutparams(0)
+        process_list.setheight(tg.View.WRAP_CONTENT)
+        actions = tg.LinearLayout(activity, root, False)
+        actions.setlinearlayoutparams(0)
+        actions.setheight(tg.View.WRAP_CONTENT)
+        refresh = tg.Button(activity, "Refresh", actions)
+        back = tg.Button(activity, "Home", actions)
+        back.setvisibility(2)
+
+        def show_home():
+            state = snapshot(preference)
+            status.settext(format_status(state))
+            names = state["processes"]
+            process_list.settext("\n".join(names[:40]) if names else
+                                 "None detected (or process listing unavailable).")
+            section.settext(f"Running Work Profile processes ({len(names)})")
+            refresh.setvisibility(0)
+            back.setvisibility(2)
+
+        def show_settings():
+            status.settext("Settings\n\nConnection preference: " + preference +
+                           "\nTap Refresh to cycle: Auto → ADB → rish.\n\n"
+                           "Auto prefers active Shizuku, then ADB.\n"
+                           "To configure Termux, run ./setup_env.sh in Termux.\n\n"
+                           "App list and files are coming in later versions.\n"
+                           "Private /data/user/13 app files require root; ADB/rish cannot read them.")
+            section.settext("")
+            process_list.settext("")
+            refresh.setvisibility(0)
+            back.setvisibility(0)
+
+        page = "home"
+        show_home()
+        for event in connection.events():
+            if event.type == tg.Event.destroy and event.value.get("finishing"):
+                break
+            if event.type != tg.Event.click:
+                continue
+            view_id = event.value.get("id")
+            if view_id == menu.id:
+                page = "settings" if page == "home" else "home"
+                show_settings() if page == "settings" else show_home()
+            elif view_id == back.id:
+                page = "home"
+                show_home()
+            elif view_id == refresh.id:
+                if page == "settings":
+                    preference = {"auto": "adb", "adb": "rish", "rish": "auto"}[preference]
+                    show_settings()
+                else:
+                    show_home()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

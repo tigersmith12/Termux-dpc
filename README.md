@@ -21,6 +21,7 @@ The APK is headless: no Activities, no XML layouts. It is controlled through `Br
 | `setup-rish.sh` | One-command Shizuku `rish` setup — finds the Shizuku app export and finishes the install automatically (called by `setup_env.sh`). |
 | `install.sh` | Installs the built APK onto the device (adb or Shizuku `rish`). |
 | `dpc-ctl` | Termux CLI for provisioning and driving the Work Profile. |
+| `dpc-gui` | Optional Termux:GUI dashboard showing ADB/rish connectivity, DevDPC owner status, and Work Profile processes. |
 | `scripts/check-naming.mjs` | Version-line / branch / PR / tag naming validator. |
 | `tests/` | Offline, deterministic tests (versioning + project checks). |
 | `templates/task-brief.md` | Optional per-task brief template. |
@@ -36,6 +37,10 @@ Run:     ./dpc-ctl <command>   # init | install | hide | unhide | status | destr
 Test:    npm run test:all      # Node versioning tests + Python project tests
 Check:   npm run check:naming  # version / branch / PR naming
 ```
+
+## Optional native dashboard (Termux:GUI)
+
+Install the **Termux:GUI Android plugin** from the same source as your Termux app, then in Termux run `pip install termuxgui`. After `./setup_env.sh` installs the launcher, run `dpc-gui` (or `./dpc-gui` from the repository). The home screen reports ADB/rish connection, DevDPC profile/owner, and running processes under the Work Profile UID; tap **⋮** for connection preference and setup notes. The CLI remains usable without the plugin. This is the first UI increment: tappable app installation, policy controls, and a file explorer are not implemented yet. ADB/rish cannot browse other apps' private `/data/user/13` data without root; a future file browser must show only readable profile files.
 
 ## Quick start (on Termux, ARM64)
 

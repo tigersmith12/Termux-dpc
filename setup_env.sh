@@ -325,6 +325,17 @@ fi
 
 check_device_backend
 
+# Optional native GUI launcher; the Termux:GUI plugin and Python bindings are
+# separate installs. Keep CLI setup working even when the GUI is unavailable.
+if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -f "$PROJECT_DIR/dpc-gui" ]; then
+    install -m 0755 "$PROJECT_DIR/dpc-gui" "$PREFIX/bin/dpc-gui" \
+        || warn "Could not install dpc-gui launcher; use ./dpc-gui from this folder."
+    if ! python -c 'import termuxgui' >/dev/null 2>&1; then
+        warn "For the optional native dashboard, run: pip install termuxgui"
+        warn "Install the Termux:GUI Android plugin from the same source as Termux."
+    fi
+fi
+
 log "Setup complete."
 log "Next steps:"
 log "  ./build.sh          # build out/custom-dpc.apk"
