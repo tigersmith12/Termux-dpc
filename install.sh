@@ -94,16 +94,13 @@ run() {
     esac
 }
 
-# Parse pm list users across Android formats: UserInfo{10:DevDPC:...}
-# and older "User 10: ..." output. Only match managed/profile or our name.
+# Only select our own profile. Android may list Shelter as "Work profile"
+# and Samsung Secure Folder as a separate user; never target either implicitly.
 find_profile_user() {
     local line id
     while IFS= read -r line; do
-        case "$line" in
-            *[Mm]anaged*|*[Pp]rofile*|*DevDPC*) ;;
-            *) continue ;;
-        esac
-        if [[ "$line" =~ UserInfo\{([0-9]+): ]] || [[ "$line" =~ User[[:space:]]+([0-9]+): ]]; then
+        if [[ "$line" =~ UserInfo\{([0-9]+):DevDPC: ]] ||
+           [[ "$line" =~ User[[:space:]]+([0-9]+):[[:space:]]*DevDPC([[:space:]]|$) ]]; then
             id="${BASH_REMATCH[1]}"
             [[ "$id" != 0 ]] && { printf '%s\n' "$id"; return 0; }
         fi

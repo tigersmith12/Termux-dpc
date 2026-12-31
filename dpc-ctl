@@ -100,16 +100,13 @@ run() {
     esac
 }
 
-# Parse pm list users across Android formats: UserInfo{10:DevDPC:...}
-# and older "User 10: ..." output. Only match managed/profile or our name.
+# Only select our own profile. Android may list Shelter as "Work profile"
+# and Samsung Secure Folder as a separate user; never target either implicitly.
 find_profile_user() {
     local line id
     while IFS= read -r line; do
-        case "$line" in
-            *[Mm]anaged*|*[Pp]rofile*|*DevDPC*) ;;
-            *) continue ;;
-        esac
-        if [[ "$line" =~ UserInfo\{([0-9]+): ]] || [[ "$line" =~ User[[:space:]]+([0-9]+): ]]; then
+        if [[ "$line" =~ UserInfo\{([0-9]+):DevDPC: ]] ||
+           [[ "$line" =~ User[[:space:]]+([0-9]+):[[:space:]]*DevDPC([[:space:]]|$) ]]; then
             id="${BASH_REMATCH[1]}"
             [[ "$id" != 0 ]] && { printf '%s\n' "$id"; return 0; }
         fi
@@ -180,13 +177,21 @@ cmd_init() {
     local created uid stage users
     if [[ -n "${DPC_USER:-}" ]]; then
         uid="$DPC_USER"
-        log "using specified Work Profile user $uid"
+        users="$(run pm list users)" || die "could not list device users"
+        [[ "$(printf '%s\n' "$users" | find_profile_user || true)" == "$uid" ]] \
+            || die "DPC_USER=$uid is not the DevDPC profile; refusing to set profile owner on another app's profile"
+        log "using specified DevDPC profile user $uid"
     else
         users="$(run pm list users)" || die "could not list device users"
         uid="$(printf '%s\n' "$users" | find_profile_user || true)"
         if [[ -n "$uid" ]]; then
             log "using existing Work Profile user $uid (not creating another)"
         else
+            # An existing managed profile is usually owned by Shelter/Island.
+            # Android generally permits only one managed profile per parent.
+            if printf '%s\n' "$users" | grep -iE 'UserInfo\{[0-9]+:Work profile:|User[[:space:]]+[0-9]+:.*managed' >/dev/null; then
+                die "an existing Work Profile belongs to another app (for example Shelter). Do not remove it unless you have backed up its data and want to replace it. Remove it through that app or Android Settings before running init again."
+            fi
             log "creating managed Work Profile 'DevDPC'"
             created="$(run pm create-user --profileOf 0 --managed DevDPC 2>&1)" \
                 || die "pm create-user failed: $created"
