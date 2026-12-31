@@ -130,13 +130,21 @@ stage_apk() {
             printf '%s\n' "$stage"
             ;;
         rish)
+            # ~/storage/shared is a symlink to /sdcard; ~/storage/downloads
+            # is a symlink to /sdcard/Download. (~/storage/Download is NOT
+            # shared storage — it is Termux-private.)
             case "$apk" in
-                "$HOME"/storage/*)
-                    printf '/sdcard/%s\n' "${apk#"$HOME"/storage/}"
+                "$HOME"/storage/shared/*)
+                    printf '/sdcard/%s\n' "${apk#"$HOME"/storage/shared/}"
+                    ;;
+                "$HOME"/storage/downloads/*)
+                    printf '/sdcard/Download/%s\n' "${apk#"$HOME"/storage/downloads/}"
                     ;;
                 *)
-                    mkdir -p "$HOME/storage/Download"
-                    cp -f "$apk" "$HOME/storage/Download/$(basename "$apk")" \
+                    [ -L "$HOME/storage/shared" ] \
+                        || die "shared storage not mounted; run ./setup_env.sh to grant storage access"
+                    mkdir -p "$HOME/storage/shared/Download"
+                    cp -f "$apk" "$HOME/storage/shared/Download/$(basename "$apk")" \
                         || die "failed to stage APK into shared storage"
                     printf '/sdcard/Download/%s\n' "$(basename "$apk")"
                     ;;

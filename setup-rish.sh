@@ -78,6 +78,10 @@ locate_exported_rish() {
 install_rish() {
     local src="$1"
     mkdir -p "$PREFIX/bin"
+    # Remove any existing destination first. A previous manual setup may have
+    # left symlinks in $PREFIX/bin (possibly dangling after their targets were
+    # deleted), and `cp` refuses to write through a dangling symlink.
+    rm -f "$PREFIX/bin/rish" "$PREFIX/bin/rish_shizuku.dex"
     cp -f "$src/rish" "$PREFIX/bin/rish"
     cp -f "$src/rish_shizuku.dex" "$PREFIX/bin/rish_shizuku.dex"
     chmod +x "$PREFIX/bin/rish"
@@ -143,18 +147,19 @@ main() {
         return 0
     fi
 
-    if ! command -v rish >/dev/null 2>&1; then
-        local src
-        src="$(locate_exported_rish || true)"
-        if [ -z "$src" ]; then
-            print_export_instructions
-            return 1
-        fi
+    # Not working (missing, deleted, dangling symlink, or Shizuku stopped).
+    # If an export exists in shared storage, (re)install from it — this also
+    # repairs broken installs left behind by a previous manual setup.
+    local src
+    src="$(locate_exported_rish || true)"
+    if [ -n "$src" ]; then
         log "found exported rish files in: $src"
         install_rish "$src"
+    elif ! command -v rish >/dev/null 2>&1; then
+        print_export_instructions
+        return 1
     else
         log "rish is installed but Shizuku is not running; refreshing config."
-        configure_rish_env
     fi
 
     configure_rish_env

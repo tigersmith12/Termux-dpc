@@ -19,7 +19,7 @@
 #   ANDROID_JAR    Path to an existing android.jar to copy into lib/
 #   ANDROID_HOME / ANDROID_SDK_ROOT  SDK roots searched for android.jar
 #   DPC_SHARED_DIR Shared-storage drop folder for the APK
-#                  (default: ~/storage/Download)
+#                  (default: ~/storage/shared/Download)
 set -euo pipefail
 
 PROJECT_DIR="${DEV_DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
@@ -223,7 +223,7 @@ log "android.jar ready: $ANDROID_JAR ($(du -h "$ANDROID_JAR" | cut -f1))"
 # ---------------------------------------------------------------------------
 # 3. Enable Termux shared storage and prepare the APK drop folder
 # ---------------------------------------------------------------------------
-SHARED_DIR="${DPC_SHARED_DIR:-$HOME/storage/Download}"
+SHARED_DIR="${DPC_SHARED_DIR:-$HOME/storage/shared/Download}"
 if command -v termux-setup-storage >/dev/null 2>&1; then
     log "Requesting Termux shared storage access..."
     # termux-setup-storage opens an Android permission dialog on first run.
@@ -238,9 +238,12 @@ else
     log "termux-setup-storage not available; skipping shared-storage setup."
 fi
 
-# Create the drop folder (no-op if storage is not mounted yet; build.sh
-# re-creates it and warns if it cannot write).
-mkdir -p "$SHARED_DIR" 2>/dev/null || true
+# Create the drop folder only when shared storage is actually mounted
+# (~/storage/shared is a symlink to /sdcard). Creating it otherwise would
+# make a Termux-private directory that merely looks like shared storage.
+if [ -L "$HOME/storage/shared" ] || [ -n "${DPC_SHARED_DIR:-}" ]; then
+    mkdir -p "$SHARED_DIR" 2>/dev/null || true
+fi
 if [ -d "$SHARED_DIR" ]; then
     log "APK drop folder ready: $SHARED_DIR"
 else
@@ -288,7 +291,6 @@ check_device_backend() {
     fi
 }
 
-check_device_backend
 
 # ---------------------------------------------------------------------------
 # 5. Install dpc-ctl into $PREFIX/bin (Termux)
@@ -315,10 +317,12 @@ else
     log "Skipping rish setup (not in Termux or setup-rish.sh missing)."
 fi
 
+check_device_backend
+
 log "Setup complete."
 log "Next steps:"
 log "  ./build.sh          # build out/custom-dpc.apk"
-log "  (APK is also copied to: $SHARED_DIR/custom-dpc.apk)"
+log "  (APK is copied to $SHARED_DIR/custom-dpc.apk when shared storage is available)"
 log "  ./install.sh        # install the APK (needs adb or Shizuku — checked above)"
 log "  ./dpc-ctl init      # create Work Profile + set profile owner"
 log "  ./dpc-ctl status    # verify"

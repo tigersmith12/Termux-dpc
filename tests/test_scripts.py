@@ -8,6 +8,8 @@ Python's standard library.
 import os
 import stat
 import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -104,7 +106,7 @@ class ShellScriptTests(unittest.TestCase):
 
     def test_setup_env_sh_enables_shared_storage(self):
         content = read("setup_env.sh")
-        for required in ("termux-setup-storage", "storage/Download", "SHARED_DIR"):
+        for required in ("termux-setup-storage", "storage/shared/Download", "SHARED_DIR"):
             self.assertIn(required, content, f"setup_env.sh missing: {required}")
 
     def test_setup_env_sh_delegates_to_setup_rish(self):
@@ -130,6 +132,36 @@ class SetupRishTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 0, f"setup-rish.sh: {result.stderr}")
+
+    def test_repairs_dangling_rish_symlinks(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / "home"
+            prefix = Path(root) / "prefix"
+            export = home / "storage/shared/Downloads/Rish"
+            export.mkdir(parents=True)
+            (prefix / "bin").mkdir(parents=True)
+            (export / "rish").write_text(
+                '#!/usr/bin/env bash\n'
+                '[ -z "$RISH_APPLICATION_ID" ] && export RISH_APPLICATION_ID="PKG"\n'
+                'echo shizuku-ok\n'
+            )
+            (export / "rish_shizuku.dex").write_bytes(b"dex-test")
+            for name in ("rish", "rish_shizuku.dex"):
+                (prefix / "bin" / name).symlink_to(home / ".rish" / name)
+            env = dict(os.environ, HOME=str(home), PREFIX=str(prefix),
+                       PATH=f"{prefix / 'bin'}:{os.environ['PATH']}")
+            result = subprocess.run(["bash", str(Path(REPO_ROOT) / "setup-rish.sh")],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((prefix / "bin/rish").is_symlink())
+            self.assertFalse((prefix / "bin/rish_shizuku.dex").is_symlink())
+            self.assertIn('RISH_APPLICATION_ID="com.termux"',
+                          (prefix / "bin/rish").read_text())
+            self.assertIn("rish is installed and connected", result.stdout)
+
+    def test_shared_storage_defaults_are_real_shared_paths(self):
+        for script in ("build.sh", "setup_env.sh", "dpc-ctl", "install.sh"):
+            self.assertIn("storage/shared/Download", read(script))
 
     def test_setup_rish_contract(self):
         content = read("setup-rish.sh")
