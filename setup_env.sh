@@ -28,9 +28,19 @@ die()  { printf '[setup] ERROR: %s\n' "$*" >&2; exit 1; }
 # 1. Install toolchain packages
 # ---------------------------------------------------------------------------
 install_termux_packages() {
-    log "Installing Termux packages: openjdk-17 aapt2 d8 apksigner zipalign android-tools"
-    # curl + unzip are needed to fetch android.jar; zip is needed by build.sh.
-    pkg install -y openjdk-17 aapt2 d8 apksigner zipalign android-tools curl unzip zip
+    log "Installing core Termux packages: openjdk-17 aapt2 d8 apksigner android-tools curl unzip zip python"
+    # curl + unzip are needed to fetch android.jar; zip is needed by build.sh;
+    # python provides the zipalign fallback if the zipalign package is missing.
+    pkg install -y openjdk-17 aapt2 d8 apksigner android-tools curl unzip zip python
+
+    # zipalign is not packaged on every Termux mirror. Try it, but do not fail
+    # the whole setup if it is unavailable — build.sh falls back to
+    # scripts/zipalign.py (Python) when the binary is absent.
+    if pkg install -y zipalign; then
+        log "zipalign installed via pkg"
+    else
+        warn "zipalign package not available on this mirror; build.sh will use the Python fallback (scripts/zipalign.py)"
+    fi
 }
 
 install_debian_packages() {
@@ -60,7 +70,7 @@ for tool in java javac keytool; do
         missing=1
     fi
 done
-for tool in aapt2 d8 apksigner zipalign; do
+for tool in aapt2 d8 apksigner; do
     if command -v "$tool" >/dev/null 2>&1; then
         log "found $tool: $(command -v "$tool")"
     else
@@ -68,6 +78,12 @@ for tool in aapt2 d8 apksigner zipalign; do
         missing=1
     fi
 done
+# zipalign is optional: build.sh falls back to scripts/zipalign.py if absent.
+if command -v zipalign >/dev/null 2>&1; then
+    log "found zipalign: $(command -v zipalign)"
+else
+    warn "zipalign binary not found; build.sh will use the Python fallback (scripts/zipalign.py)"
+fi
 if [ "$missing" -ne 0 ]; then
     warn "Some tools are missing. On Termux, re-run: pkg install openjdk-17 aapt2 d8 apksigner zipalign android-tools"
 fi

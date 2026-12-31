@@ -26,9 +26,19 @@ die()  { printf '[build] ERROR: %s\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 # 0. Preflight
 # ---------------------------------------------------------------------------
-for tool in aapt2 javac d8 zipalign apksigner keytool; do
+for tool in aapt2 javac d8 apksigner keytool; do
     command -v "$tool" >/dev/null 2>&1 || die "missing '$tool'. Run ./setup_env.sh (Termux) or install the toolchain."
 done
+
+# zipalign: use the binary if available, else the Python fallback.
+if command -v zipalign >/dev/null 2>&1; then
+    ZIPALIGN=(zipalign)
+elif command -v python3 >/dev/null 2>&1; then
+    log "zipalign binary not found; using Python fallback (scripts/zipalign.py)"
+    ZIPALIGN=(python3 "$PROJECT_DIR/scripts/zipalign.py")
+else
+    die "zipalign not found and python3 unavailable for the zipalign fallback. Run ./setup_env.sh"
+fi
 [ -f "$ANDROID_JAR" ] || die "android.jar missing at $ANDROID_JAR. Run ./setup_env.sh first."
 [ -f "$MANIFEST" ] || die "AndroidManifest.xml missing at $MANIFEST"
 
@@ -84,9 +94,9 @@ zip -j -u "$BASE_APK" "$DEX_DIR/classes.dex"
 # ---------------------------------------------------------------------------
 # 6. Align (must happen before signing)
 # ---------------------------------------------------------------------------
-log "zipalign -f 4"
+log "aligning (4-byte)"
 UNALIGNED="$BUILD_DIR/custom-dpc-unaligned.apk"
-zipalign -f 4 "$BASE_APK" "$UNALIGNED"
+"${ZIPALIGN[@]}" -f 4 "$BASE_APK" "$UNALIGNED"
 
 # ---------------------------------------------------------------------------
 # 7. Sign with a debug keystore (generated if absent)
