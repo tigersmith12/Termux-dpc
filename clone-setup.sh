@@ -14,7 +14,7 @@ set -euo pipefail
 
 REPO_URL="${DPC_REPO_URL:-https://github.com/tigersmith12/Termux-dpc.git}"
 WORKSPACE_BRANCH="${DPC_BRANCH:-arena/36c49436-termux-dpc}"
-TARGET_DIR="${DPC_DIR:-$HOME/dev-dpc}"
+TARGET_DIR="${DPC_DIR:-$HOME/projects/dev-dpc}"
 
 log()  { printf '[clone-setup] %s\n' "$*"; }
 die()  { printf '[clone-setup] ERROR: %s\n' "$*" >&2; exit 1; }
