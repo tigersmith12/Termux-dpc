@@ -97,6 +97,62 @@ def format_status(state):
             + (f"\n\n{state['error']}" if state['error'] else ""))
 
 
+
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
+
+
+def installed_apps(backend):
+    """Personal user's third-party packages available for profile installation."""
+    ok, output = device_command(backend, "pm", "list", "packages", "-3", "--user", "0")
+    if not ok:
+        return None
+    return sorted({line[8:] for line in output.splitlines()
+                   if line.startswith("package:") and PACKAGE.fullmatch(line[8:])}, key=str.lower)
+
+
+def package_state(backend, user_id, package):
+    """Return (installed, hidden) from dumpsys; None if state is unavailable."""
+    if not PACKAGE.fullmatch(package):
+        return None
+    ok, output = device_command(backend, "dumpsys", "package", package)
+    if not ok:
+        return None
+    for line in output.splitlines():
+        if re.match(rf"\s*User {re.escape(user_id)}:", line) and "installed=" in line:
+            installed = re.search(r"\binstalled=(true|false)", line)
+            hidden = re.search(r"\bhidden=(true|false)", line)
+            if installed and hidden:
+                return installed.group(1) == "true", hidden.group(1) == "true"
+    return None
+
+
+def add_to_profile(state, package):
+    """Add and reveal a personal app in DevDPC's profile; verify final state."""
+    backend, user_id = state["backend"], state["profile"]
+    if not backend or not user_id or not state["owner"]:
+        return "DevDPC ownership and device connection must be verified first."
+    if not PACKAGE.fullmatch(package):
+        return "Invalid package name."
+    apps = installed_apps(backend)
+    if apps is None or package not in apps:
+        return "App is not installed for the personal user. Refresh the list."
+    ok, output = device_command(backend, "pm", "install-existing", "--user", user_id, package)
+    if not ok or f"Package {package} installed for user: {user_id}" not in output:
+        return f"Android did not confirm installation: {output or 'no response'}"
+    current = package_state(backend, user_id, package)
+    if current is None or not current[0]:
+        return "Android reported installed, but profile package state is unverified."
+    if current[1]:
+        # Profile owner receiver unhides packages; install-existing alone leaves
+        # many third-party packages hidden on newly provisioned profiles.
+        device_command(backend, "am", "broadcast", "--user", user_id,
+                       "-n", "com.dev.customdpc/.CommandReceiver", "--es", "cmd", "unhide",
+                       "--es", "pkg", package)
+    final = package_state(backend, user_id, package)
+    if final == (True, False):
+        return f"Ready in Work Profile: {package} (user {user_id})."
+    return "Installed, but still hidden or state could not be verified. Check DevDPC logs."
+
 def main():
     try:
         import termuxgui as tg
@@ -127,14 +183,41 @@ def main():
         process_list = tg.TextView(activity, "Loading…", root)
         process_list.setlinearlayoutparams(0)
         process_list.setheight(tg.View.WRAP_CONTENT)
+        app_scroll = tg.NestedScrollView(activity, root)
+        app_scroll.setvisibility(2)
+        app_layout = tg.LinearLayout(activity, app_scroll)
+        search_row = tg.LinearLayout(activity, app_layout, False)
+        search_row.setlinearlayoutparams(0)
+        search_row.setheight(tg.View.WRAP_CONTENT)
+        search = tg.EditText(activity, "", search_row, singleline=True)
+        search.setlinearlayoutparams(1)
+        search_btn = tg.Button(activity, "Search", search_row)
+        search_btn.setlinearlayoutparams(0)
+        app_items = tg.LinearLayout(activity, app_layout)
+        next_btn = tg.Button(activity, "More apps", app_layout)
+        next_btn.setlinearlayoutparams(0)
+        app_actions = tg.LinearLayout(activity, app_layout, False)
+        app_actions.setlinearlayoutparams(0)
+        app_actions.setheight(tg.View.WRAP_CONTENT)
+        add_btn = tg.Button(activity, "Add to Work Profile", app_actions)
+        selected = None
+        app_buttons = {}
+        all_apps = []
+        filtered = []
+        offset = 0
+        state = None
+
         actions = tg.LinearLayout(activity, root, False)
         actions.setlinearlayoutparams(0)
         actions.setheight(tg.View.WRAP_CONTENT)
         refresh = tg.Button(activity, "Refresh", actions)
+        apps_btn = tg.Button(activity, "Apps", actions)
         back = tg.Button(activity, "Home", actions)
         back.setvisibility(2)
 
         def show_home():
+            nonlocal state
+            app_scroll.setvisibility(2)
             state = snapshot(preference)
             status.settext(format_status(state))
             names = state["processes"]
@@ -142,19 +225,65 @@ def main():
                                  "None detected (or process listing unavailable).")
             section.settext(f"Running Work Profile processes ({len(names)})")
             refresh.setvisibility(0)
+            apps_btn.setvisibility(0)
             back.setvisibility(2)
 
         def show_settings():
+            app_scroll.setvisibility(2)
             status.settext("Settings\n\nConnection preference: " + preference +
                            "\nTap Refresh to cycle: Auto → ADB → rish.\n\n"
                            "Auto prefers active Shizuku, then ADB.\n"
                            "To configure Termux, run ./setup_env.sh in Termux.\n\n"
-                           "App list and files are coming in later versions.\n"
+                           "Policy controls and files are coming in later versions.\n"
                            "Private /data/user/13 app files require root; ADB/rish cannot read them.")
             section.settext("")
             process_list.settext("")
             refresh.setvisibility(0)
+            apps_btn.setvisibility(0)
             back.setvisibility(0)
+
+        def draw_apps():
+            nonlocal app_buttons
+            for button in app_buttons.values():
+                button.delete()
+            app_buttons = {}
+            page_apps = filtered[offset:offset + 35]
+            for package in page_apps:
+                button = tg.Button(activity, package, app_items)
+                button.setlinearlayoutparams(0)
+                button.setheight(tg.View.WRAP_CONTENT)
+                app_buttons[button.id] = package
+            next_btn.setvisibility(0 if offset + 35 < len(filtered) else 2)
+            section.settext(f"Personal apps ({len(filtered)}) · showing {offset + 1 if filtered else 0}–{offset + len(page_apps)}")
+
+        def filter_apps():
+            nonlocal filtered, offset
+            query = search.gettext().strip().lower()
+            filtered = [pkg for pkg in all_apps if query in pkg.lower()]
+            offset = 0
+            draw_apps()
+
+        def show_apps():
+            nonlocal state, all_apps, selected
+            state = snapshot(preference)
+            app_scroll.setvisibility(0)
+            process_list.settext("")
+            back.setvisibility(0)
+            apps_btn.setvisibility(2)
+            refresh.setvisibility(0)
+            selected = None
+            if not state["owner"]:
+                all_apps = []
+                status.settext("Apps: DevDPC profile owner not verified. Reconnect and refresh.")
+            else:
+                all_apps = installed_apps(state["backend"])
+                if all_apps is None:
+                    all_apps = []
+                    status.settext("Could not list personal apps. Check connection.")
+                else:
+                    status.settext("Apps · Tap a package to select it, then Add to Work Profile."
+                                   " This makes a separate profile copy; personal app data stays private.")
+            filter_apps()
 
         page = "home"
         show_home()
@@ -165,15 +294,39 @@ def main():
                 continue
             view_id = event.value.get("id")
             if view_id == menu.id:
-                page = "settings" if page == "home" else "home"
+                page = "home" if page == "settings" else "settings"
                 show_settings() if page == "settings" else show_home()
             elif view_id == back.id:
                 page = "home"
                 show_home()
+            elif view_id == apps_btn.id:
+                page = "apps"
+                show_apps()
+            elif view_id == search_btn.id and page == "apps":
+                filter_apps()
+            elif view_id == next_btn.id and page == "apps":
+                offset += 35
+                draw_apps()
+                app_scroll.setscrollposition(0, 0, False)
+            elif view_id in app_buttons and page == "apps":
+                selected = app_buttons[view_id]
+                current = package_state(state["backend"], state["profile"], selected)
+                description = ("installed, hidden" if current == (True, True) else
+                               "installed, visible" if current == (True, False) else
+                               "not installed" if current == (False, False) else "unknown")
+                status.settext(f"Selected: {selected}\nWork Profile state: {description}")
+            elif view_id == add_btn.id and page == "apps":
+                if selected:
+                    status.settext("Installing " + selected + "…")
+                    status.settext(add_to_profile(state, selected))
+                else:
+                    status.settext("Select an app from the list first.")
             elif view_id == refresh.id:
                 if page == "settings":
                     preference = {"auto": "adb", "adb": "rish", "rish": "auto"}[preference]
                     show_settings()
+                elif page == "apps":
+                    show_apps()
                 else:
                     show_home()
     return 0
