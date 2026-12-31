@@ -107,6 +107,17 @@ class ShellScriptTests(unittest.TestCase):
         for required in ("termux-setup-storage", "storage/Download", "SHARED_DIR"):
             self.assertIn(required, content, f"setup_env.sh missing: {required}")
 
+    def test_setup_env_sh_configures_rish_env(self):
+        content = read("setup_env.sh")
+        for required in (
+            "configure_rish_env",
+            "RISH_APPLICATION_ID=com.termux",
+            ".bashrc",
+            "config.fish",
+            "set -gx RISH_APPLICATION_ID com.termux",
+        ):
+            self.assertIn(required, content, f"setup_env.sh missing: {required}")
+
 
 class ManifestTests(unittest.TestCase):
     def setUp(self):

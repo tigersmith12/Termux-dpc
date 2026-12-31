@@ -7,8 +7,9 @@
 #   <project>/lib/android.jar
 # for `javac` compilation.
 # Also enables Termux shared storage (~/storage) so build.sh can drop the
-# finished APK into a folder visible from Android file managers, and verifies
-# the device connection backend (adb or Shizuku) needed by install.sh/dpc-ctl.
+# finished APK into a folder visible from Android file managers, verifies
+# the device connection backend (adb or Shizuku) needed by install.sh/dpc-ctl,
+# and persists RISH_APPLICATION_ID in bash/fish so rish works from any shell.
 #
 # Usage:
 #   ./setup_env.sh
@@ -300,6 +301,31 @@ else
     log "Skipping \$PREFIX/bin install (not in Termux or PREFIX unset)."
     log "To install manually: cp dpc-ctl \$PREFIX/bin/dpc-ctl && chmod +x \$PREFIX/bin/dpc-ctl"
 fi
+
+# ---------------------------------------------------------------------------
+# 6. Configure shell environments for rish (RISH_APPLICATION_ID)
+# ---------------------------------------------------------------------------
+# The Shizuku-exported rish launcher reads RISH_APPLICATION_ID to identify the
+# terminal app. Set it persistently in bash and fish rc files (idempotent).
+# Fish has no `export` builtin, so it uses `set -gx`.
+configure_rish_env() {
+    local bash_rc="$HOME/.bashrc"
+    local fish_rc="$HOME/.config/fish/config.fish"
+    local bash_line='export RISH_APPLICATION_ID=com.termux'
+    local fish_line='set -gx RISH_APPLICATION_ID com.termux'
+
+    if [ -f "$bash_rc" ] && ! grep -Fq "$bash_line" "$bash_rc"; then
+        printf '\n# DevDPC: rish (Shizuku) terminal id\n%s\n' "$bash_line" >> "$bash_rc"
+        log "added RISH_APPLICATION_ID to $bash_rc"
+    fi
+
+    if [ -f "$fish_rc" ] && ! grep -Fq "$fish_line" "$fish_rc"; then
+        printf '\n# DevDPC: rish (Shizuku) terminal id\n%s\n' "$fish_line" >> "$fish_rc"
+        log "added RISH_APPLICATION_ID to $fish_rc"
+    fi
+}
+
+configure_rish_env
 
 log "Setup complete."
 log "Next steps:"
