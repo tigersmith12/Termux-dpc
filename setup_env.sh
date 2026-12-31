@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# setup_env.sh — one-time Termux environment setup for DevDPC.
+#
+# Installs the standalone CLI toolchain (no Gradle / Android Studio):
+#   openjdk-17, aapt2, d8, apksigner, zipalign, android-tools
+# and locates or downloads a valid android.jar (API 34 or 35) to
+#   <project>/lib/android.jar
+# for `javac` compilation.
+#
+# Usage:
+#   ./setup_env.sh
+#
+# Environment overrides:
+#   DEV_DPC_HOME   Project root (default: directory containing this script)
+#   ANDROID_JAR    Path to an existing android.jar to copy into lib/
+#   ANDROID_HOME / ANDROID_SDK_ROOT  SDK roots searched for android.jar
+set -euo pipefail
+
+PROJECT_DIR="${DEV_DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+LIB_DIR="$PROJECT_DIR/lib"
+ANDROID_JAR="$LIB_DIR/android.jar"
+
+log()  { printf '[setup] %s\n' "$*"; }
+warn() { printf '[setup] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[setup] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# 1. Install toolchain packages
+# ---------------------------------------------------------------------------
+install_termux_packages() {
+    log "Installing Termux packages: openjdk-17 aapt2 d8 apksigner zipalign android-tools"
+    # curl + unzip are needed to fetch android.jar; zip is needed by build.sh.
+    pkg install -y openjdk-17 aapt2 d8 apksigner zipalign android-tools curl unzip zip
+}
+
+install_debian_packages() {
+    log "Installing Debian packages (non-Termux fallback): openjdk-17-jdk-headless"
+    apt-get update
+    apt-get install -y openjdk-17-jdk-headless curl unzip zip
+    warn "aapt2/d8/apksigner/zipalign are not available via Debian apt."
+    warn "On Linux, install the Android SDK build-tools manually, or run this script in Termux."
+}
+
+if command -v pkg >/dev/null 2>&1; then
+    install_termux_packages
+elif command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
+    install_debian_packages
+else
+    warn "No 'pkg' (Termux) or root 'apt-get' found; skipping package install."
+    warn "Ensure these tools are on PATH: java javac keytool aapt2 d8 apksigner zipalign"
+fi
+
+# Verify core tools
+missing=0
+for tool in java javac keytool; do
+    if command -v "$tool" >/dev/null 2>&1; then
+        log "found $tool: $(command -v "$tool")"
+    else
+        warn "missing $tool"
+        missing=1
+    fi
+done
+for tool in aapt2 d8 apksigner zipalign; do
+    if command -v "$tool" >/dev/null 2>&1; then
+        log "found $tool: $(command -v "$tool")"
+    else
+        warn "missing $tool (expected in Termux; install via: pkg install $tool)"
+        missing=1
+    fi
+done
+if [ "$missing" -ne 0 ]; then
+    warn "Some tools are missing. On Termux, re-run: pkg install openjdk-17 aapt2 d8 apksigner zipalign android-tools"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Locate or fetch android.jar (API 34 or 35)
+# ---------------------------------------------------------------------------
+mkdir -p "$LIB_DIR"
+
+validate_android_jar() {
+    local jar="$1"
+    [ -f "$jar" ] || return 1
+    # Must be a readable zip/jar and contain the DPM class.
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -l "$jar" 2>/dev/null | grep -q "android/app/admin/DevicePolicyManager.class" || return 1
+    elif command -v jar >/dev/null 2>&1; then
+        jar tf "$jar" 2>/dev/null | grep -q "android/app/admin/DevicePolicyManager.class" || return 1
+    else
+        # Fallback: non-empty file check only.
+        [ -s "$jar" ] || return 1
+    fi
+    return 0
+}
+
+find_local_android_jar() {
+    local candidates=()
+
+    # Explicit override
+    if [ -n "${ANDROID_JAR_SRC:-}" ] && [ -f "${ANDROID_JAR_SRC:-}" ]; then
+        candidates+=("${ANDROID_JAR_SRC:-}")
+    fi
+
+    # Standard SDK locations
+    for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
+        [ -n "$sdk" ] || continue
+        for api in 35 34; do
+            candidates+=("$sdk/platforms/android-$api/android.jar")
+        done
+    done
+
+    # Termux-local guesses
+    if [ -n "${PREFIX:-}" ]; then
+        candidates+=("$PREFIX/share/java/android.jar")
+        candidates+=("$PREFIX/share/android.jar")
+    fi
+    candidates+=("$HOME/android.jar")
+
+    for c in "${candidates[@]}"; do
+        [ -n "$c" ] || continue
+        if [ -f "$c" ] && validate_android_jar "$c"; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+download_android_jar() {
+    log "Downloading android.jar (API 34)..."
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap 'rm -rf "$tmpdir"' EXIT
+
+    # Primary: official Google platform zip (API 34).
+    local zip_url="https://dl.google.com/android/repository/platform-34_r02.zip"
+    local zip_file="$tmpdir/platform-34.zip"
+    if command -v curl >/dev/null 2>&1; then
+        if curl -fL --retry 3 -o "$zip_file" "$zip_url"; then
+            log "Downloaded $zip_url"
+            if command -v unzip >/dev/null 2>&1; then
+                unzip -o -q "$zip_file" -d "$tmpdir"
+                local found=""
+                found="$(find "$tmpdir" -name android.jar -print -quit 2>/dev/null || true)"
+                if [ -n "$found" ] && validate_android_jar "$found"; then
+                    cp "$found" "$ANDROID_JAR"
+                    log "Installed android.jar from Google platform zip"
+                    return 0
+                fi
+            fi
+        else
+            warn "Google platform zip download failed; trying GitHub fallback."
+        fi
+    fi
+
+    # Fallback: Sable/android-platforms raw jar (API 34, then 35).
+    for api in 34 35; do
+        local url="https://github.com/Sable/android-platforms/raw/master/android-$api/android.jar"
+        log "Trying fallback: $url"
+        if command -v curl >/dev/null 2>&1; then
+            if curl -fL --retry 3 -o "$ANDROID_JAR" "$url" && validate_android_jar "$ANDROID_JAR"; then
+                log "Installed android.jar from $url"
+                return 0
+            fi
+        elif command -v wget >/dev/null 2>&1; then
+            if wget -O "$ANDROID_JAR" "$url" && validate_android_jar "$ANDROID_JAR"; then
+                log "Installed android.jar from $url"
+                return 0
+            fi
+        fi
+        rm -f "$ANDROID_JAR"
+    done
+
+    return 1
+}
+
+if [ -f "$ANDROID_JAR" ] && validate_android_jar "$ANDROID_JAR"; then
+    log "android.jar already present and valid: $ANDROID_JAR"
+else
+    found=""
+    found="$(find_local_android_jar || true)"
+    if [ -n "$found" ]; then
+        log "Found local android.jar: $found"
+        cp "$found" "$ANDROID_JAR"
+    else
+        if ! download_android_jar; then
+            die "Could not obtain android.jar. Manual fix: download API 34/35 android.jar and place it at $ANDROID_JAR, then re-run ./build.sh"
+        fi
+    fi
+fi
+
+if ! validate_android_jar "$ANDROID_JAR"; then
+    die "android.jar validation failed at $ANDROID_JAR"
+fi
+log "android.jar ready: $ANDROID_JAR ($(du -h "$ANDROID_JAR" | cut -f1))"
+
+# ---------------------------------------------------------------------------
+# 3. Install dpc-ctl into $PREFIX/bin (Termux)
+# ---------------------------------------------------------------------------
+if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -f "$PROJECT_DIR/dpc-ctl" ]; then
+    log "Installing dpc-ctl to $PREFIX/bin/dpc-ctl"
+    install -m 0755 "$PROJECT_DIR/dpc-ctl" "$PREFIX/bin/dpc-ctl" 2>/dev/null \
+        || { cp "$PROJECT_DIR/dpc-ctl" "$PREFIX/bin/dpc-ctl" && chmod +x "$PREFIX/bin/dpc-ctl"; }
+else
+    log "Skipping \$PREFIX/bin install (not in Termux or PREFIX unset)."
+    log "To install manually: cp dpc-ctl \$PREFIX/bin/dpc-ctl && chmod +x \$PREFIX/bin/dpc-ctl"
+fi
+
+log "Setup complete."
+log "Next steps:"
+log "  ./build.sh          # build out/custom-dpc.apk"
+log "  ./dpc-ctl init      # create Work Profile + set profile owner"
+log "  ./dpc-ctl status    # verify"

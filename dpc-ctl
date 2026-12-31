@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# dpc-ctl — Termux CLI wrapper for the headless DevDPC.
+#
+# Provisions and drives a managed Work Profile using the Android shell
+# commands (pm / dpm / am), reached through one of two backends:
+#   DPC_BACKEND=adb   (default)  android-tools via `adb shell`
+#   DPC_BACKEND=rish  Shizuku rootless shell via `rish -c`
+#
+# Commands:
+#   init            Create the managed Work Profile, install the APK, set the
+#                   profile owner, and start the user.
+#   install <apk>   Install an APK into the Work Profile.
+#   hide <pkg>      Hide an app in the Work Profile.
+#   unhide <pkg>    Unhide an app in the Work Profile.
+#   status          Show profile user id, profile owner, and installed packages.
+#   destroy         Remove the Work Profile (destructive).
+#
+# Environment:
+#   DPC_BACKEND  adb (default) or rish
+#   DPC_USER     Explicit Work Profile user id (overrides pm list users)
+#   DPC_APK      APK path used by init/install (default: out/custom-dpc.apk)
+#   DPC_HOME     Project root (default: directory containing this script)
+set -euo pipefail
+
+PROJECT_DIR="${DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+DEFAULT_APK="$PROJECT_DIR/out/custom-dpc.apk"
+PKG="com.dev.customdpc"
+ADMIN="$PKG/.DevAdminReceiver"
+RECEIVER="$PKG/.CommandReceiver"
+DPC_BACKEND="${DPC_BACKEND:-adb}"
+
+log()  { printf '[dpc-ctl] %s\n' "$*"; }
+die()  { printf '[dpc-ctl] ERROR: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+Usage: dpc-ctl <command> [args]
+
+Manage the DevDPC managed Work Profile.
+
+Commands:
+  init            Create the managed profile, install the APK, set profile
+                  owner, and start the user.
+  install <apk>   Install an APK into the Work Profile
+                  (default: out/custom-dpc.apk).
+  hide <pkg>      Hide an app in the profile.
+  unhide <pkg>    Unhide an app in the profile.
+  status          Show profile user id, profile owner, and installed packages.
+  destroy         Remove the Work Profile (destructive).
+
+Environment:
+  DPC_BACKEND  adb (default) or rish (Shizuku).
+  DPC_USER     Explicit Work Profile user id (overrides pm list users).
+  DPC_APK      APK path used by init/install (default out/custom-dpc.apk).
+  DPC_HOME     Project root (default: script directory).
+EOF
+}
+
+# Dispatch a shell command to the selected backend.
+run() {
+    case "$DPC_BACKEND" in
+        adb)
+            adb shell "$@"
+            ;;
+        rish)
+            # rish -c takes a single command string; %q keeps arguments safe.
+            rish -c "$(printf '%q ' "$@")"
+            ;;
+        *)
+            die "unknown DPC_BACKEND '$DPC_BACKEND' (use 'adb' or 'rish')"
+            ;;
+    esac
+}
+
+# Resolve the managed Work Profile user id via `pm list users`.
+# A managed profile line looks like: "\tUser 10: DevDPC type: managed"
+resolve_user_id() {
+    if [[ -n "${DPC_USER:-}" ]]; then
+        printf '%s\n' "$DPC_USER"
+        return 0
+    fi
+
+    local out id
+    out="$(run pm list users 2>/dev/null || true)"
+    id="$(printf '%s\n' "$out" \
+        | grep -E '^[[:space:]]*User [0-9]+:' \
+        | grep -iE 'managed|profile' \
+        | grep -oE 'User [0-9]+' \
+        | grep -oE '[0-9]+' \
+        | tail -n 1 || true)"
+    if [[ -z "$id" ]]; then
+        die "no managed Work Profile found; run 'dpc-ctl init' first"
+    fi
+    printf '%s\n' "$id"
+}
+
+cmd_init() {
+    local apk="${1:-$DEFAULT_APK}"
+    [[ -f "$apk" ]] || die "APK not found: $apk (build it first: ./build.sh)"
+
+    log "creating managed Work Profile 'DevDPC'"
+    local created uid
+    created="$(run pm create-user --profileOf 0 --managed DevDPC)" || die "pm create-user failed"
+    # `pm create-user` prints the new user id on success.
+    if [[ "$created" =~ ^[0-9]+$ ]]; then
+        uid="$created"
+    else
+        uid="$(resolve_user_id)"
+    fi
+    log "Work Profile user id: $uid"
+
+    run pm install --user "$uid" "$apk" || die "pm install failed"
+    run dpm set-profile-owner --user "$uid" "$ADMIN" || die "dpm set-profile-owner failed"
+    run am start-user "$uid" || die "am start-user failed"
+    log "init complete (user $uid)"
+}
+
+cmd_install() {
+    local apk="${1:-$DEFAULT_APK}"
+    [[ -f "$apk" ]] || die "APK not found: $apk"
+    local uid
+    uid="$(resolve_user_id)"
+    log "installing $apk into user $uid"
+    run pm install --user "$uid" "$apk"
+}
+
+cmd_hide() {
+    local pkg="${1:-}"
+    [[ -n "$pkg" ]] || die "usage: dpc-ctl hide <pkg>"
+    local uid
+    uid="$(resolve_user_id)"
+    log "hide $pkg (user $uid)"
+    run am broadcast --user "$uid" -n "$RECEIVER" --es cmd hide --es pkg "$pkg"
+}
+
+cmd_unhide() {
+    local pkg="${1:-}"
+    [[ -n "$pkg" ]] || die "usage: dpc-ctl unhide <pkg>"
+    local uid
+    uid="$(resolve_user_id)"
+    log "unhide $pkg (user $uid)"
+    run am broadcast --user "$uid" -n "$RECEIVER" --es cmd unhide --es pkg "$pkg"
+}
+
+cmd_status() {
+    local uid
+    uid="$(resolve_user_id)"
+    printf 'Work Profile user id: %s\n\n' "$uid"
+    printf 'Profile owners:\n'
+    run dpm list-owners --user "$uid"
+    printf '\nInstalled packages:\n'
+    run pm list packages --user "$uid"
+}
+
+cmd_destroy() {
+    local uid
+    uid="$(resolve_user_id)"
+    log "removing Work Profile user $uid (destructive)"
+    run pm remove-user "$uid"
+}
+
+main() {
+    case "${1:-}" in
+        init)
+            shift
+            cmd_init "$@"
+            ;;
+        install)
+            shift
+            cmd_install "$@"
+            ;;
+        hide)
+            shift
+            cmd_hide "$@"
+            ;;
+        unhide)
+            shift
+            cmd_unhide "$@"
+            ;;
+        status)
+            cmd_status
+            ;;
+        destroy)
+            cmd_destroy
+            ;;
+        -h|--help|help|"")
+            usage
+            ;;
+        *)
+            die "unknown command '$1' (see usage)"
+            ;;
+    esac
+}
+
+main "$@"

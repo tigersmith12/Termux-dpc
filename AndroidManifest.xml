@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.dev.customdpc"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="34" />
+
+    <application
+        android:label="@string/app_name"
+        android:allowBackup="false"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- Device Admin / Profile Owner receiver. Headless: no Activities. -->
+        <receiver
+            android:name=".DevAdminReceiver"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true"
+            android:label="DevDPC Profile Owner">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Intent-driven command receiver. Controlled via `am broadcast`
+             from User 0 to the Work Profile user (see dpc-ctl). -->
+        <receiver
+            android:name=".CommandReceiver"
+            android:exported="true"
+            android:label="DevDPC Command Receiver">
+            <intent-filter>
+                <action android:name="com.dev.customdpc.COMMAND" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>

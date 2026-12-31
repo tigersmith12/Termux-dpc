@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <uses-policy android:name="android.app.policy.LIMIT_PASSWORD" />
+        <uses-policy android:name="android.app.policy.WATCH_LOGIN" />
+        <uses-policy android:name="android.app.policy.RESET_PASSWORD" />
+        <uses-policy android:name="android.app.policy.FORCE_LOCK" />
+        <uses-policy android:name="android.app.policy.WIPE_DATA" />
+        <uses-policy android:name="android.app.policy.DISABLE_CAMERA" />
+        <uses-policy android:name="android.app.policy.DISABLE_KEYGUARD" />
+    </uses-policies>
+</device-admin>

@@ -1,0 +1,30 @@
+# Dependencies and environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Build outputs
+build/
+dist/
+out/
+target/
+coverage/
+
+# Fetched Android SDK artifacts (downloaded by setup_env.sh)
+lib/android.jar
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+credentials.json
+
+# Logs and OS metadata
+*.log
+.DS_Store
+Thumbs.db
