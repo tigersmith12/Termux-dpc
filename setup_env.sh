@@ -6,6 +6,8 @@
 # and locates or downloads a valid android.jar (API 34 or 35) to
 #   <project>/lib/android.jar
 # for `javac` compilation.
+# Also enables Termux shared storage (~/storage) so build.sh can drop the
+# finished APK into a folder visible from Android file managers.
 #
 # Usage:
 #   ./setup_env.sh
@@ -14,6 +16,8 @@
 #   DEV_DPC_HOME   Project root (default: directory containing this script)
 #   ANDROID_JAR    Path to an existing android.jar to copy into lib/
 #   ANDROID_HOME / ANDROID_SDK_ROOT  SDK roots searched for android.jar
+#   DPC_SHARED_DIR Shared-storage drop folder for the APK
+#                  (default: ~/storage/Download)
 set -euo pipefail
 
 PROJECT_DIR="${DEV_DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
@@ -215,7 +219,34 @@ fi
 log "android.jar ready: $ANDROID_JAR ($(du -h "$ANDROID_JAR" | cut -f1))"
 
 # ---------------------------------------------------------------------------
-# 3. Install dpc-ctl into $PREFIX/bin (Termux)
+# 3. Enable Termux shared storage and prepare the APK drop folder
+# ---------------------------------------------------------------------------
+SHARED_DIR="${DPC_SHARED_DIR:-$HOME/storage/Download}"
+if command -v termux-setup-storage >/dev/null 2>&1; then
+    log "Requesting Termux shared storage access..."
+    # termux-setup-storage opens an Android permission dialog on first run.
+    # Best-effort: if the user has not granted it yet, warn and continue.
+    if termux-setup-storage; then
+        log "Termux shared storage enabled."
+    else
+        warn "termux-setup-storage did not complete; storage permission may not be granted yet."
+        warn "Grant the storage permission in Android, then re-run ./setup_env.sh."
+    fi
+else
+    log "termux-setup-storage not available; skipping shared-storage setup."
+fi
+
+# Create the drop folder (no-op if storage is not mounted yet; build.sh
+# re-creates it and warns if it cannot write).
+mkdir -p "$SHARED_DIR" 2>/dev/null || true
+if [ -d "$SHARED_DIR" ]; then
+    log "APK drop folder ready: $SHARED_DIR"
+else
+    warn "APK drop folder not created yet ($SHARED_DIR). Run ./setup_env.sh again after granting storage access."
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Install dpc-ctl into $PREFIX/bin (Termux)
 # ---------------------------------------------------------------------------
 if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -f "$PROJECT_DIR/dpc-ctl" ]; then
     log "Installing dpc-ctl to $PREFIX/bin/dpc-ctl"
@@ -229,5 +260,6 @@ fi
 log "Setup complete."
 log "Next steps:"
 log "  ./build.sh          # build out/custom-dpc.apk"
+log "  (APK is also copied to: $SHARED_DIR/custom-dpc.apk)"
 log "  ./dpc-ctl init      # create Work Profile + set profile owner"
 log "  ./dpc-ctl status    # verify"

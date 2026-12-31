@@ -5,9 +5,12 @@
 # classes.dex -> zipalign -f 4 -> apksigner sign.
 #
 # Output: out/custom-dpc.apk
+# Also copies the signed APK to Termux shared storage so it is visible from
+# Android file managers (default: ~/storage/Download/custom-dpc.apk).
 #
 # Environment overrides:
-#   DEV_DPC_HOME  Project root (default: directory containing this script)
+#   DEV_DPC_HOME   Project root (default: directory containing this script)
+#   DPC_SHARED_DIR Shared-storage drop folder (default: ~/storage/Download)
 set -euo pipefail
 
 PROJECT_DIR="${DEV_DPC_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
@@ -19,8 +22,10 @@ OUT_DIR="$PROJECT_DIR/out"
 BUILD_DIR="$PROJECT_DIR/build"
 ANDROID_JAR="$LIB_DIR/android.jar"
 APK="$OUT_DIR/custom-dpc.apk"
+SHARED_DIR="${DPC_SHARED_DIR:-$HOME/storage/Download}"
 
 log()  { printf '[build] %s\n' "$*"; }
+warn() { printf '[build] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[build] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
@@ -126,3 +131,17 @@ log "verifying signature"
 apksigner verify --verbose "$APK" | tail -n 1
 
 log "built: $APK"
+
+# ---------------------------------------------------------------------------
+# 8. Copy the signed APK to Termux shared storage (best-effort)
+# ---------------------------------------------------------------------------
+if [ -d "$HOME/storage" ] && [ -w "$HOME/storage" ]; then
+    if cp -f "$APK" "$SHARED_DIR/custom-dpc.apk"; then
+        log "copied APK to shared storage: $SHARED_DIR/custom-dpc.apk"
+    else
+        warn "could not copy APK to $SHARED_DIR (write denied?); APK remains at $APK"
+    fi
+else
+    warn "shared storage not mounted ($HOME/storage); skipping copy. APK is at $APK"
+    warn "grant storage access (run ./setup_env.sh) and re-run ./build.sh to also drop the APK there."
+fi
