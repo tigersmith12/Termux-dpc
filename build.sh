@@ -62,6 +62,7 @@ aapt2 link \
     --min-sdk-version 26 \
     --target-sdk-version 34 \
     --no-version-vectors \
+    --auto-add-overlay \
     -I "$ANDROID_JAR" \
     -R "$RES_ZIP" \
     -o "$BASE_APK"
