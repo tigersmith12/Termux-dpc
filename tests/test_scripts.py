@@ -52,8 +52,16 @@ class ShellScriptTests(unittest.TestCase):
             "adb shell",
             "rish -c",
             "out/custom-dpc.apk",
+            "adb push",
+            "stage_apk",
+            "data/local/tmp",
         ):
             self.assertIn(required, content, f"install.sh missing: {required}")
+
+    def test_dpc_ctl_stage_apk(self):
+        content = read("dpc-ctl")
+        for required in ("stage_apk", "adb push", "/data/local/tmp"):
+            self.assertIn(required, content, f"dpc-ctl missing: {required}")
 
     def test_build_sh_contains_required_pipeline(self):
         content = read("build.sh")

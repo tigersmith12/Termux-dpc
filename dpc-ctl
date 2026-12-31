@@ -94,12 +94,39 @@ resolve_user_id() {
     printf '%s\n' "$id"
 }
 
+# Stage an APK on a device-readable path and echo the device-side path.
+# Android's `pm install` cannot open files under Termux's private data dir,
+# so it must run against /data/local/tmp (adb) or shared storage (rish).
+stage_apk() {
+    local apk="$1"
+    case "$DPC_BACKEND" in
+        adb)
+            local stage="/data/local/tmp/$(basename "$apk")"
+            adb push "$apk" "$stage" || die "failed to stage APK on device ($stage)"
+            printf '%s\n' "$stage"
+            ;;
+        rish)
+            case "$apk" in
+                "$HOME"/storage/*)
+                    printf '/sdcard/%s\n' "${apk#"$HOME"/storage/}"
+                    ;;
+                *)
+                    mkdir -p "$HOME/storage/Download"
+                    cp -f "$apk" "$HOME/storage/Download/$(basename "$apk")" \
+                        || die "failed to stage APK into shared storage"
+                    printf '/sdcard/Download/%s\n' "$(basename "$apk")"
+                    ;;
+            esac
+            ;;
+    esac
+}
+
 cmd_init() {
     local apk="${1:-$DEFAULT_APK}"
     [[ -f "$apk" ]] || die "APK not found: $apk (build it first: ./build.sh)"
 
     log "creating managed Work Profile 'DevDPC'"
-    local created uid
+    local created uid stage
     created="$(run pm create-user --profileOf 0 --managed DevDPC)" || die "pm create-user failed"
     # `pm create-user` prints the new user id on success.
     if [[ "$created" =~ ^[0-9]+$ ]]; then
@@ -109,19 +136,27 @@ cmd_init() {
     fi
     log "Work Profile user id: $uid"
 
-    run pm install --user "$uid" "$apk" || die "pm install failed"
+    stage="$(stage_apk "$apk")"
+    run pm install --user "$uid" "$stage" || die "pm install failed"
     run dpm set-profile-owner --user "$uid" "$ADMIN" || die "dpm set-profile-owner failed"
     run am start-user "$uid" || die "am start-user failed"
+    if [[ "$DPC_BACKEND" == "adb" ]]; then
+        adb shell rm -f "$stage" 2>/dev/null || true
+    fi
     log "init complete (user $uid)"
 }
 
 cmd_install() {
     local apk="${1:-$DEFAULT_APK}"
     [[ -f "$apk" ]] || die "APK not found: $apk"
-    local uid
+    local uid stage
     uid="$(resolve_user_id)"
+    stage="$(stage_apk "$apk")"
     log "installing $apk into user $uid"
-    run pm install --user "$uid" "$apk"
+    run pm install --user "$uid" "$stage"
+    if [[ "$DPC_BACKEND" == "adb" ]]; then
+        adb shell rm -f "$stage" 2>/dev/null || true
+    fi
 }
 
 cmd_hide() {

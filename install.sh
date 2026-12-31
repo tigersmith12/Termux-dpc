@@ -9,6 +9,10 @@
 # If a managed Work Profile exists (or DPC_USER is set), the APK is installed
 # into that user; otherwise it is installed for the current user.
 #
+# The APK is first staged on a device-readable path (/data/local/tmp for adb,
+# shared storage for rish) because Android's `pm install` cannot open files
+# under Termux's private data dir (~/. .. under /data/data/com.termux/...).
+#
 # Usage:
 #   ./install.sh [apk-path]
 #
@@ -33,6 +37,9 @@ Usage: install.sh [apk-path]
 Install the DevDPC APK onto the device via adb or Shizuku (rish).
 
   apk-path    APK file to install (default: out/custom-dpc.apk)
+
+The APK is staged on the device (/data/local/tmp for adb, shared storage for
+rish) before installation because `pm install` cannot read Termux-private paths.
 
 Environment:
   DPC_APK      APK path (default: out/custom-dpc.apk; CLI arg wins).
@@ -77,6 +84,35 @@ resolve_user_id() {
     fi
 }
 
+# Stage an APK on a device-readable path and echo the device-side path.
+# adb: push to /data/local/tmp (standard adb temp dir, installer-readable).
+# rish: runs as the shell user, which can read shared storage but not
+#       Termux-private dirs. Translate $HOME/storage paths to /sdcard paths;
+#       otherwise copy the APK into shared storage first.
+stage_apk() {
+    local apk="$1"
+    case "$DPC_BACKEND" in
+        adb)
+            local stage="/data/local/tmp/$(basename "$apk")"
+            adb push "$apk" "$stage" || die "failed to stage APK on device ($stage)"
+            printf '%s\n' "$stage"
+            ;;
+        rish)
+            case "$apk" in
+                "$HOME"/storage/*)
+                    printf '/sdcard/%s\n' "${apk#"$HOME"/storage/}"
+                    ;;
+                *)
+                    mkdir -p "$HOME/storage/Download"
+                    cp -f "$apk" "$HOME/storage/Download/$(basename "$apk")" \
+                        || die "failed to stage APK into shared storage"
+                    printf '/sdcard/Download/%s\n' "$(basename "$apk")"
+                    ;;
+            esac
+            ;;
+    esac
+}
+
 main() {
     case "${1:-}" in
         -h|--help|help)
@@ -88,21 +124,28 @@ main() {
     local apk="${1:-${DPC_APK:-$DEFAULT_APK}}"
     [[ -f "$apk" ]] || die "APK not found: $apk (build it first: ./build.sh)"
 
-    command -v adb >/dev/null 2>&1 || true
     if [[ "$DPC_BACKEND" == "adb" ]]; then
         command -v adb >/dev/null 2>&1 || die "backend 'adb' selected but adb not found; install android-tools or use DPC_BACKEND=rish"
     else
         command -v rish >/dev/null 2>&1 || die "backend 'rish' selected but rish not found; install Shizuku or use DPC_BACKEND=adb"
     fi
 
-    local uid
+    local uid stage
     uid="$(resolve_user_id || true)"
+    stage="$(stage_apk "$apk")"
+    log "staged APK on device at: $stage"
+
     if [[ -n "$uid" ]]; then
-        log "installing $apk into Work Profile user $uid"
-        run pm install --user "$uid" "$apk" || die "pm install failed"
+        log "installing into Work Profile user $uid"
+        run pm install --user "$uid" "$stage" || die "pm install failed"
     else
         log "no managed Work Profile found; installing for the current user"
-        run pm install "$apk" || die "pm install failed"
+        run pm install "$stage" || die "pm install failed"
+    fi
+
+    # Clean up the staged file (best-effort; /data/local/tmp is wiped on reboot).
+    if [[ "$DPC_BACKEND" == "adb" ]]; then
+        adb shell rm -f "$stage" 2>/dev/null || true
     fi
 
     log "install complete: $apk"
