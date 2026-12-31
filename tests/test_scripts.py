@@ -48,8 +48,8 @@ class ShellScriptTests(unittest.TestCase):
     def test_install_sh_contract(self):
         content = read("install.sh")
         for required in (
-            "pm install --user",
-            "pm install",
+            "install_staged_apk --user",
+            "install_staged_apk",
             "resolve_user_id",
             "resolve_backend",
             "adb shell",
@@ -65,6 +65,35 @@ class ShellScriptTests(unittest.TestCase):
         content = read("dpc-ctl")
         for required in ("stage_apk", "adb push", "/data/local/tmp"):
             self.assertIn(required, content, f"dpc-ctl missing: {required}")
+
+    def test_rish_install_stages_in_tmp_and_rejects_false_success(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            bindir = root / "bin"
+            bindir.mkdir()
+            apk = root / "custom-dpc.apk"
+            apk.write_bytes(b"fake-apk-data")
+            rish = bindir / "rish"
+            rish.write_text(
+                '#!/usr/bin/env bash\n'
+                '[[ "$1" == "-c" ]] || exit 2\n'
+                'if [[ "$2" == "echo shizuku-ok" ]]; then echo shizuku-ok; exit; fi\n'
+                'if [[ "$2" == *"pm list users"* ]]; then exit; fi\n'
+                'if [[ "$2" == *"pm install"* ]]; then\n'
+                '  echo "Error: Cannot open APK"; exit 0\n'
+                'fi\n'
+                'cmd=${2//\/data\/local\/tmp/\$MOCK_TMP}\n'
+                'bash -c "$cmd"\n'
+            )
+            rish.chmod(0o755)
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}",
+                       DPC_BACKEND="rish", MOCK_TMP=str(root))
+            result = subprocess.run(["bash", str(Path(REPO_ROOT) / "install.sh"), str(apk)],
+                                    env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("/data/local/tmp/", result.stdout)
+            self.assertIn("pm install failed", result.stderr)
+            self.assertNotIn("install complete", result.stdout)
 
     def test_backend_auto_detection(self):
         for script in ("install.sh", "dpc-ctl"):
@@ -160,7 +189,7 @@ class SetupRishTests(unittest.TestCase):
             self.assertIn("rish is installed and connected", result.stdout)
 
     def test_shared_storage_defaults_are_real_shared_paths(self):
-        for script in ("build.sh", "setup_env.sh", "dpc-ctl", "install.sh"):
+        for script in ("build.sh", "setup_env.sh"):
             self.assertIn("storage/shared/Download", read(script))
 
     def test_setup_rish_contract(self):
@@ -277,7 +306,7 @@ class DpcCtlTests(unittest.TestCase):
 
     def test_command_details(self):
         self.assertIn("pm create-user --profileOf 0 --managed DevDPC", self.content)
-        self.assertIn("pm install --user", self.content)
+        self.assertIn("install_staged_apk --user", self.content)
         self.assertIn("dpm set-profile-owner --user", self.content)
         self.assertIn("am start-user", self.content)
         self.assertIn("am broadcast --user", self.content)

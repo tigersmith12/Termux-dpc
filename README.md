@@ -39,7 +39,7 @@ Check:   npm run check:naming  # version / branch / PR naming
 
 ## Quick start (on Termux, ARM64)
 
-The APK is built at `out/custom-dpc.apk` and copied to **`~/storage/shared/Download/custom-dpc.apk`** (the Android-visible Download folder). `~/storage/Download` is a different, Termux-private directory. To repair an older setup with broken `rish` symlinks, pull the latest changes and run `./setup_env.sh` again; it reinstalls both files from the Shizuku export. The directory is `~/.rish`, not `/.rish`, but manual symlinks are no longer needed.
+The APK is built at `out/custom-dpc.apk` and copied to **`~/storage/shared/Download/custom-dpc.apk`** (the Android-visible Download folder). Installation stages a separate temporary copy in `/data/local/tmp` because Android's package manager cannot read `/sdcard/Download` on some devices; `install.sh` now requires `pm install` to actually report `Success`. `~/storage/Download` is a different, Termux-private directory. To repair an older setup with broken `rish` symlinks, pull the latest changes and run `./setup_env.sh` again; it reinstalls both files from the Shizuku export. The directory is `~/.rish`, not `/.rish`, but manual symlinks are no longer needed.
 
 `install.sh` and `dpc-ctl` need a working device backend: a connected **adb** device (USB debugging + authorization) or a running **Shizuku** service. `./setup_env.sh` sets up both paths automatically — it installs the Shizuku `rish` shell via `setup-rish.sh` (export the rish files from the Shizuku app once, save them to a Downloads folder, and the script finds and finishes the install) and checks connectivity, telling you what to do if neither backend is ready.
 

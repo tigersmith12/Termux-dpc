@@ -37,12 +37,16 @@ install_termux_packages() {
     log "Installing core Termux packages: openjdk-17 aapt2 d8 apksigner android-tools curl unzip zip python"
     # curl + unzip are needed to fetch android.jar; zip is needed by build.sh;
     # python provides the zipalign fallback if the zipalign package is missing.
-    pkg install -y openjdk-17 aapt2 d8 apksigner android-tools curl unzip zip python
+    if ! pkg install -y openjdk-17 aapt2 d8 apksigner android-tools curl unzip zip python; then
+        warn "Package mirror/update failed. Checking already-installed tools before continuing."
+    fi
 
     # zipalign is not packaged on every Termux mirror. Try it, but do not fail
     # the whole setup if it is unavailable — build.sh falls back to
     # scripts/zipalign.py (Python) when the binary is absent.
-    if pkg install -y zipalign; then
+    if command -v zipalign >/dev/null 2>&1; then
+        log "zipalign already installed"
+    elif pkg install -y zipalign; then
         log "zipalign installed via pkg"
     else
         warn "zipalign package not available on this mirror; build.sh will use the Python fallback (scripts/zipalign.py)"
@@ -224,7 +228,9 @@ log "android.jar ready: $ANDROID_JAR ($(du -h "$ANDROID_JAR" | cut -f1))"
 # 3. Enable Termux shared storage and prepare the APK drop folder
 # ---------------------------------------------------------------------------
 SHARED_DIR="${DPC_SHARED_DIR:-$HOME/storage/shared/Download}"
-if command -v termux-setup-storage >/dev/null 2>&1; then
+if [ -L "$HOME/storage/shared" ] && [ -d "$HOME/storage/shared" ]; then
+    log "Termux shared storage already mounted; skipping permission prompt."
+elif command -v termux-setup-storage >/dev/null 2>&1; then
     log "Requesting Termux shared storage access..."
     # termux-setup-storage opens an Android permission dialog on first run.
     # Best-effort: if the user has not granted it yet, warn and continue.

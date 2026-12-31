@@ -3,14 +3,13 @@
 #
 # Installs out/custom-dpc.apk (or a given APK path) through the same backends
 # as dpc-ctl:
-#   DPC_BACKEND=adb   (default)  android-tools via `adb shell`
+#   DPC_BACKEND=adb              android-tools via `adb shell`
 #   DPC_BACKEND=rish  Shizuku rootless shell via `rish -c`
 #
 # If a managed Work Profile exists (or DPC_USER is set), the APK is installed
 # into that user; otherwise it is installed for the current user.
 #
-# The APK is first staged on a device-readable path (/data/local/tmp for adb,
-# shared storage for rish) because Android's `pm install` cannot open files
+# The APK is first staged on a device-readable path (/data/local/tmp) because Android's `pm install` cannot open files
 # under Termux's private data dir.
 #
 # The backend is auto-detected when DPC_BACKEND is unset: rish (Shizuku) is
@@ -42,8 +41,7 @@ Install the DevDPC APK onto the device via adb or Shizuku (rish).
 
   apk-path    APK file to install (default: out/custom-dpc.apk)
 
-The APK is staged on the device (/data/local/tmp for adb, shared storage for
-rish) before installation because `pm install` cannot read Termux-private paths.
+The APK is staged on the device (/data/local/tmp for adb and rish) before installation because `pm install` cannot read Termux-private paths.
 
 Environment:
   DPC_APK      APK path (default: out/custom-dpc.apk; CLI arg wins).
@@ -116,46 +114,48 @@ resolve_user_id() {
     fi
 }
 
-# Stage an APK on a device-readable path and echo the device-side path.
-# adb: push to /data/local/tmp (standard adb temp dir, installer-readable).
-# rish: runs as the shell user, which can read shared storage but not
-#       Termux-private dirs. Translate $HOME/storage paths to /sdcard paths;
-#       otherwise copy the APK into shared storage first.
+# Stage an APK in /data/local/tmp so system_server can read it.
 stage_apk() {
-    local apk="$1"
+    local apk="$1" stage="/data/local/tmp/dev-dpc-$$.apk" size remote_size
     case "$DPC_BACKEND" in
         adb)
-            local stage="/data/local/tmp/$(basename "$apk")"
-            adb push "$apk" "$stage" || die "failed to stage APK on device ($stage)"
-            printf '%s\n' "$stage"
+            adb push "$apk" "$stage" >&2 || die "failed to stage APK on device ($stage)"
             ;;
         rish)
-            # ~/storage/shared is a symlink to /sdcard; ~/storage/downloads
-            # is a symlink to /sdcard/Download. (~/storage/Download is NOT
-            # shared storage — it is Termux-private.)
-            case "$apk" in
-                "$HOME"/storage/shared/*)
-                    printf '/sdcard/%s\n' "${apk#"$HOME"/storage/shared/}"
-                    ;;
-                "$HOME"/storage/downloads/*)
-                    printf '/sdcard/Download/%s\n' "${apk#"$HOME"/storage/downloads/}"
-                    ;;
-                *)
-                    [ -L "$HOME/storage/shared" ] \
-                        || die "shared storage not mounted; run ./setup_env.sh to grant storage access"
-                    mkdir -p "$HOME/storage/shared/Download"
-                    cp -f "$apk" "$HOME/storage/shared/Download/$(basename "$apk")" \
-                        || die "failed to stage APK into shared storage"
-                    printf '/sdcard/Download/%s\n' "$(basename "$apk")"
-                    ;;
-            esac
+            # Shizuku runs as shell (uid 2000). Unlike /sdcard, files it
+            # creates in /data/local/tmp can be read by system_server.
+            # Feed the APK over stdin; don't pass a Termux-private path to pm.
+            rish -c "cat > $stage" < "$apk" \
+                || die "failed to stream APK via rish to $stage"
             ;;
         *)
             die "backend '$DPC_BACKEND' cannot stage an APK (use 'adb' or 'rish')"
             ;;
     esac
+    size="$(wc -c < "$apk")"
+    remote_size="$(run wc -c "$stage" 2>/dev/null || true)"
+    [[ "$remote_size" =~ ^[[:space:]]*([0-9]+)[[:space:]] ]] \
+        || die "cannot verify staged APK at $stage (check Shizuku/adb connection)"
+    if [[ "${BASH_REMATCH[1]}" != "$size" ]]; then
+        die "staged APK size mismatch ($size local, ${BASH_REMATCH[1]} device)"
+    fi
+    printf '%s\n' "$stage"
 }
 
+# pm can print an error while returning exit status 0 on some Android ROMs.
+# Only an explicit Success line confirms installation.
+install_staged_apk() {
+    local result rc=0
+    result="$(run pm install "$@" 2>&1)" || rc=$?
+    printf '%s\n' "$result"
+    if (( rc != 0 )) || ! printf '%s\n' "$result" | grep -x 'Success' >/dev/null; then
+        return 1
+    fi
+}
+
+cleanup_stage() {
+    run rm -f "$1" >/dev/null 2>&1 || true
+}
 main() {
     case "${1:-}" in
         -h|--help|help)
@@ -176,16 +176,14 @@ main() {
 
     if [[ -n "$uid" ]]; then
         log "installing into Work Profile user $uid"
-        run pm install --user "$uid" "$stage" || die "pm install failed"
+        install_staged_apk --user "$uid" "$stage" || { cleanup_stage "$stage"; die "pm install failed (see device error above)"; }
     else
         log "no managed Work Profile found; installing for the current user"
-        run pm install "$stage" || die "pm install failed"
+        install_staged_apk "$stage" || { cleanup_stage "$stage"; die "pm install failed (see device error above)"; }
     fi
 
     # Clean up the staged file (best-effort; /data/local/tmp is wiped on reboot).
-    if [[ "$DPC_BACKEND" == "adb" ]]; then
-        adb shell rm -f "$stage" 2>/dev/null || true
-    fi
+    cleanup_stage "$stage"
 
     log "install complete: $apk"
 }
