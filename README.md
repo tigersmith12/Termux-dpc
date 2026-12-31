@@ -18,6 +18,7 @@ The APK is headless: no Activities, no XML layouts. It is controlled through `Br
 | `src/com/dev/customdpc/CommandReceiver.java` | Broadcast command receiver mapping `cmd`/`pkg`/`val` to `DevicePolicyManager` calls. |
 | `setup_env.sh` | Installs the Termux toolchain and obtains `lib/android.jar` (API 34/35). |
 | `build.sh` | Standalone CLI build producing `out/custom-dpc.apk`. |
+| `setup-rish.sh` | One-command Shizuku `rish` setup — finds the Shizuku app export and finishes the install automatically (called by `setup_env.sh`). |
 | `install.sh` | Installs the built APK onto the device (adb or Shizuku `rish`). |
 | `dpc-ctl` | Termux CLI for provisioning and driving the Work Profile. |
 | `scripts/check-naming.mjs` | Version-line / branch / PR / tag naming validator. |
@@ -38,7 +39,7 @@ Check:   npm run check:naming  # version / branch / PR naming
 
 ## Quick start (on Termux, ARM64)
 
-`install.sh` and `dpc-ctl` need a working device backend: a connected **adb** device (USB debugging + authorization) or a running **Shizuku** service. `./setup_env.sh` checks both and tells you what to do if neither is ready.
+`install.sh` and `dpc-ctl` need a working device backend: a connected **adb** device (USB debugging + authorization) or a running **Shizuku** service. `./setup_env.sh` sets up both paths automatically — it installs the Shizuku `rish` shell via `setup-rish.sh` (export the rish files from the Shizuku app once, save them to a Downloads folder, and the script finds and finishes the install) and checks connectivity, telling you what to do if neither backend is ready.
 
 ```bash
 git clone <this-repo> dev-dpc && cd dev-dpc

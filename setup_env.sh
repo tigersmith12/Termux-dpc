@@ -9,7 +9,7 @@
 # Also enables Termux shared storage (~/storage) so build.sh can drop the
 # finished APK into a folder visible from Android file managers, verifies
 # the device connection backend (adb or Shizuku) needed by install.sh/dpc-ctl,
-# and persists RISH_APPLICATION_ID in bash/fish so rish works from any shell.
+# and installs the Shizuku rish shell via setup-rish.sh.
 #
 # Usage:
 #   ./setup_env.sh
@@ -303,29 +303,17 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Configure shell environments for rish (RISH_APPLICATION_ID)
+# 6. Ensure the rish (Shizuku shell) is installed (best-effort)
 # ---------------------------------------------------------------------------
-# The Shizuku-exported rish launcher reads RISH_APPLICATION_ID to identify the
-# terminal app. Set it persistently in bash and fish rc files (idempotent).
-# Fish has no `export` builtin, so it uses `set -gx`.
-configure_rish_env() {
-    local bash_rc="$HOME/.bashrc"
-    local fish_rc="$HOME/.config/fish/config.fish"
-    local bash_line='export RISH_APPLICATION_ID=com.termux'
-    local fish_line='set -gx RISH_APPLICATION_ID com.termux'
-
-    if [ -f "$bash_rc" ] && ! grep -Fq "$bash_line" "$bash_rc"; then
-        printf '\n# DevDPC: rish (Shizuku) terminal id\n%s\n' "$bash_line" >> "$bash_rc"
-        log "added RISH_APPLICATION_ID to $bash_rc"
-    fi
-
-    if [ -f "$fish_rc" ] && ! grep -Fq "$fish_line" "$fish_rc"; then
-        printf '\n# DevDPC: rish (Shizuku) terminal id\n%s\n' "$fish_line" >> "$fish_rc"
-        log "added RISH_APPLICATION_ID to $fish_rc"
-    fi
-}
-
-configure_rish_env
+# setup-rish.sh finds the Shizuku app export in shared storage and finishes
+# the whole rish install (copy to $PREFIX/bin, fix the launcher, set
+# RISH_APPLICATION_ID in bash/fish). No manual export/edit/move steps needed.
+if [ -n "${PREFIX:-}" ] && [ -f "$PROJECT_DIR/setup-rish.sh" ]; then
+    log "Running setup-rish.sh to install the Shizuku shell (rish)..."
+    "$PROJECT_DIR/setup-rish.sh" || warn "setup-rish.sh could not set up rish; the adb backend will be used instead."
+else
+    log "Skipping rish setup (not in Termux or setup-rish.sh missing)."
+fi
 
 log "Setup complete."
 log "Next steps:"

@@ -21,7 +21,7 @@ def read(path):
 
 class ShellScriptTests(unittest.TestCase):
     def test_scripts_are_executable(self):
-        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "setup-rish.sh", "install.sh", "dpc-ctl"):
             path = os.path.join(REPO_ROOT, script)
             self.assertTrue(os.path.exists(path), f"{script} missing")
             mode = os.stat(path).st_mode
@@ -30,12 +30,12 @@ class ShellScriptTests(unittest.TestCase):
             )
 
     def test_scripts_use_strict_bash_mode(self):
-        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "setup-rish.sh", "install.sh", "dpc-ctl"):
             content = read(script)
             self.assertIn("set -euo pipefail", content, f"{script} missing set -euo pipefail")
 
     def test_scripts_pass_bash_syntax_check(self):
-        for script in ("build.sh", "setup_env.sh", "install.sh", "dpc-ctl"):
+        for script in ("build.sh", "setup_env.sh", "setup-rish.sh", "install.sh", "dpc-ctl"):
             result = subprocess.run(
                 ["bash", "-n", os.path.join(REPO_ROOT, script)],
                 capture_output=True,
@@ -107,16 +107,43 @@ class ShellScriptTests(unittest.TestCase):
         for required in ("termux-setup-storage", "storage/Download", "SHARED_DIR"):
             self.assertIn(required, content, f"setup_env.sh missing: {required}")
 
-    def test_setup_env_sh_configures_rish_env(self):
+    def test_setup_env_sh_delegates_to_setup_rish(self):
         content = read("setup_env.sh")
+        self.assertIn("setup-rish.sh", content, "setup_env.sh should call setup-rish.sh")
+
+
+class SetupRishTests(unittest.TestCase):
+    def test_setup_rish_is_executable(self):
+        path = os.path.join(REPO_ROOT, "setup-rish.sh")
+        self.assertTrue(os.path.exists(path), "setup-rish.sh missing")
+        mode = os.stat(path).st_mode
+        self.assertTrue(mode & stat.S_IXUSR, "setup-rish.sh should be executable")
+
+    def test_setup_rish_uses_strict_bash_mode(self):
+        content = read("setup-rish.sh")
+        self.assertIn("set -euo pipefail", content, "setup-rish.sh missing set -euo pipefail")
+
+    def test_setup_rish_passes_bash_syntax_check(self):
+        result = subprocess.run(
+            ["bash", "-n", os.path.join(REPO_ROOT, "setup-rish.sh")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, f"setup-rish.sh: {result.stderr}")
+
+    def test_setup_rish_contract(self):
+        content = read("setup-rish.sh")
         for required in (
+            "rish_shizuku.dex",
+            "locate_exported_rish",
+            "install_rish",
             "configure_rish_env",
-            "RISH_APPLICATION_ID=com.termux",
-            ".bashrc",
-            "config.fish",
-            "set -gx RISH_APPLICATION_ID com.termux",
+            "com.termux",
+            "$PREFIX/bin",
+            "RISH_APPLICATION_ID",
+            "shizuku-ok",
         ):
-            self.assertIn(required, content, f"setup_env.sh missing: {required}")
+            self.assertIn(required, content, f"setup-rish.sh missing: {required}")
 
 
 class ManifestTests(unittest.TestCase):
