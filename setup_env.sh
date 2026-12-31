@@ -97,10 +97,13 @@ validate_android_jar() {
     local jar="$1"
     [ -f "$jar" ] || return 1
     # Must be a readable zip/jar and contain the DPM class.
+    # NOTE: do not use `grep -q` here — under `set -o pipefail`, grep -q exits
+    # on the first match and unzip gets SIGPIPE (rc 141), failing the pipeline
+    # even though the class was found. Use grep without -q and discard output.
     if command -v unzip >/dev/null 2>&1; then
-        unzip -l "$jar" 2>/dev/null | grep -q "android/app/admin/DevicePolicyManager.class" || return 1
+        unzip -l "$jar" 2>/dev/null | grep "android/app/admin/DevicePolicyManager.class" >/dev/null || return 1
     elif command -v jar >/dev/null 2>&1; then
-        jar tf "$jar" 2>/dev/null | grep -q "android/app/admin/DevicePolicyManager.class" || return 1
+        jar tf "$jar" 2>/dev/null | grep "android/app/admin/DevicePolicyManager.class" >/dev/null || return 1
     else
         # Fallback: non-empty file check only.
         [ -s "$jar" ] || return 1
@@ -143,7 +146,8 @@ find_local_android_jar() {
 
 download_android_jar() {
     log "Downloading android.jar (API 34)..."
-    local tmpdir
+    # tmpdir must be global: the EXIT trap fires after this function returns,
+    # so a local variable would be out of scope under `set -u`.
     tmpdir="$(mktemp -d)"
     # shellcheck disable=SC2064
     trap 'rm -rf "$tmpdir"' EXIT
