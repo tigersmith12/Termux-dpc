@@ -100,25 +100,32 @@ run() {
     esac
 }
 
-# Resolve the managed Work Profile user id via `pm list users`.
-# A managed profile line looks like: "\tUser 10: DevDPC type: managed"
+# Parse pm list users across Android formats: UserInfo{10:DevDPC:...}
+# and older "User 10: ..." output. Only match managed/profile or our name.
+find_profile_user() {
+    local line id
+    while IFS= read -r line; do
+        case "$line" in
+            *[Mm]anaged*|*[Pp]rofile*|*DevDPC*) ;;
+            *) continue ;;
+        esac
+        if [[ "$line" =~ UserInfo\{([0-9]+): ]] || [[ "$line" =~ User[[:space:]]+([0-9]+): ]]; then
+            id="${BASH_REMATCH[1]}"
+            [[ "$id" != 0 ]] && { printf '%s\n' "$id"; return 0; }
+        fi
+    done
+    return 1
+}
+
 resolve_user_id() {
     if [[ -n "${DPC_USER:-}" ]]; then
         printf '%s\n' "$DPC_USER"
         return 0
     fi
-
     local out id
-    out="$(run pm list users 2>/dev/null || true)"
-    id="$(printf '%s\n' "$out" \
-        | grep -E '^[[:space:]]*User [0-9]+:' \
-        | grep -iE 'managed|profile' \
-        | grep -oE 'User [0-9]+' \
-        | grep -oE '[0-9]+' \
-        | tail -n 1 || true)"
-    if [[ -z "$id" ]]; then
-        die "no managed Work Profile found; run 'dpc-ctl init' first"
-    fi
+    out="$(run pm list users 2>/dev/null)" || die "could not list device users (check Shizuku/adb connection)"
+    id="$(printf '%s\n' "$out" | find_profile_user || true)"
+    [[ -n "$id" ]] || die "no managed Work Profile found; run 'dpc-ctl init' first"
     printf '%s\n' "$id"
 }
 
@@ -170,14 +177,30 @@ cmd_init() {
     local apk="${1:-$DEFAULT_APK}"
     [[ -f "$apk" ]] || die "APK not found: $apk (build it first: ./build.sh)"
 
-    log "creating managed Work Profile 'DevDPC'"
-    local created uid stage
-    created="$(run pm create-user --profileOf 0 --managed DevDPC)" || die "pm create-user failed"
-    # `pm create-user` prints the new user id on success.
-    if [[ "$created" =~ ^[0-9]+$ ]]; then
-        uid="$created"
+    local created uid stage users
+    if [[ -n "${DPC_USER:-}" ]]; then
+        uid="$DPC_USER"
+        log "using specified Work Profile user $uid"
     else
-        uid="$(resolve_user_id)"
+        users="$(run pm list users)" || die "could not list device users"
+        uid="$(printf '%s\n' "$users" | find_profile_user || true)"
+        if [[ -n "$uid" ]]; then
+            log "using existing Work Profile user $uid (not creating another)"
+        else
+            log "creating managed Work Profile 'DevDPC'"
+            created="$(run pm create-user --profileOf 0 --managed DevDPC 2>&1)" \
+                || die "pm create-user failed: $created"
+            log "pm create-user: $created"
+            if [[ "$created" =~ [Ii][Dd][[:space:]]+([0-9]+) ]]; then
+                uid="${BASH_REMATCH[1]}"
+            elif [[ "$created" =~ ^[0-9]+$ ]]; then
+                uid="$created"
+            else
+                users="$(run pm list users)" || die "could not list device users after creation: $created"
+                uid="$(printf '%s\n' "$users" | find_profile_user || true)"
+            fi
+            [[ -n "$uid" ]] || die "profile may have been created, but its ID could not be found. Run 'rish -c "pm list users"' and share the output; do not run init again yet."
+        fi
     fi
     log "Work Profile user id: $uid"
 

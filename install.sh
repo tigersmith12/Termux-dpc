@@ -94,24 +94,32 @@ run() {
     esac
 }
 
-# Resolve the managed Work Profile user id via `pm list users`.
+# Parse pm list users across Android formats: UserInfo{10:DevDPC:...}
+# and older "User 10: ..." output. Only match managed/profile or our name.
+find_profile_user() {
+    local line id
+    while IFS= read -r line; do
+        case "$line" in
+            *[Mm]anaged*|*[Pp]rofile*|*DevDPC*) ;;
+            *) continue ;;
+        esac
+        if [[ "$line" =~ UserInfo\{([0-9]+): ]] || [[ "$line" =~ User[[:space:]]+([0-9]+): ]]; then
+            id="${BASH_REMATCH[1]}"
+            [[ "$id" != 0 ]] && { printf '%s\n' "$id"; return 0; }
+        fi
+    done
+    return 1
+}
+
 resolve_user_id() {
     if [[ -n "${DPC_USER:-}" ]]; then
         printf '%s\n' "$DPC_USER"
         return 0
     fi
-
     local out id
-    out="$(run pm list users 2>/dev/null || true)"
-    id="$(printf '%s\n' "$out" \
-        | grep -E '^[[:space:]]*User [0-9]+:' \
-        | grep -iE 'managed|profile' \
-        | grep -oE 'User [0-9]+' \
-        | grep -oE '[0-9]+' \
-        | tail -n 1 || true)"
-    if [[ -n "$id" ]]; then
-        printf '%s\n' "$id"
-    fi
+    out="$(run pm list users 2>/dev/null)" || die "could not list device users (check Shizuku/adb connection)"
+    id="$(printf '%s\n' "$out" | find_profile_user || true)"
+    [[ -z "$id" ]] || printf '%s\n' "$id"
 }
 
 # Stage an APK in /data/local/tmp so system_server can read it.

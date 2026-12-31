@@ -292,6 +292,25 @@ class DpcCtlTests(unittest.TestCase):
     def setUp(self):
         self.content = read("dpc-ctl")
 
+    def test_profile_parser_android_formats(self):
+        script = self.content.split("find_profile_user() {", 1)[1].split("\n}\n", 1)[0]
+        for users, expected in (
+            ("Users:\n  UserInfo{0:Owner:13} running\n  UserInfo{10:DevDPC:30} running\n", "10"),
+            ("  UserInfo{11:Work profile:1030} running\n", "11"),
+            ("  User 12: DevDPC type: managed\n", "12"),
+        ):
+            result = subprocess.run(
+                ["bash", "-c", "find_profile_user() {" + script + "\n}\nfind_profile_user"],
+                input=users, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), expected)
+
+    def test_init_reuses_existing_profile_before_create(self):
+        init = self.content.split("cmd_init() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(init.index("find_profile_user"), init.index("pm create-user"))
+        self.assertIn("[Ii][Dd][[:space:]]+([0-9]+)", init)
+
     def test_backend_selection(self):
         self.assertIn("DPC_BACKEND", self.content)
         self.assertIn("adb", self.content)
